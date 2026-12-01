@@ -1,0 +1,96 @@
+# Testing Strategy
+
+The goal is to prove the properties this system depends on: temporal correctness, immutability,
+idempotency and honest evaluation. Code coverage is not the goal. The rules here follow from the
+"Testing Mindset" in [ENGINEERING-PRINCIPLES.md](../ENGINEERING-PRINCIPLES.md) and from spec §16
+and §18.
+
+## Test layers
+
+```mermaid
+flowchart BT
+    U["Unit (tests/unit)<br/>pure domain logic, fakes for every port<br/>no DB, no network, no clock"]
+    I["Integration (tests/integration)<br/>repositories, migrations, job claiming<br/>real PostgreSQL (ADR-0004)"]
+    A["Acceptance (tests/acceptance)<br/>A01–A24 from spec §18<br/>end-to-end through services, synthetic fixtures"]
+    R["Replay (tests/replay)<br/>frozen evidence fixtures, point-in-time pipelines<br/>engineering cohort only"]
+    W["Web (apps/web)<br/>Vitest component tests; Playwright smoke from S21"]
+    S["Provider smoke (opt-in)<br/>real FRED / LLM calls; never in default CI"]
+    U --> I --> A --> R
+    A --- W
+    R -.-> S
+```
+
+| Layer | Runs in | Network | Paid calls | Command |
+|---|---|---|---|---|
+| Unit | Every `make check` and CI | Never | Never | `make test-unit` |
+| Integration | `make test` and CI | Container only | Never | `make test-integration` |
+| Acceptance | `make test` and CI | Container only | Never | included in `make test` |
+| Replay | `make test` and CI | Never | Never | included in `make test` |
+| Web unit | `make check` and CI | Never | Never | `pnpm test` (wrapped by make) |
+| Provider smoke | Manual, opt-in through an environment flag | Yes | Possibly | `make smoke` (added in S06/S15) |
+
+## Determinism rules
+
+1. Inject the `Clock`, `RandomSource`, ID generator, HTTP client, model gateway and repositories.
+   Never call `datetime.now()`, `random` or `uuid4()` directly in domain code. Lint or review catches
+   violations.
+2. Unit tests use a fixed clock, set to explicit UTC instants, and seeded RNGs.
+3. HTTP is tested with recorded fixtures stored under `tests/fixtures/<source>/`. Unit and integration
+   tests never touch the live network.
+4. LLM behaviour is tested with the deterministic `FakeModelGateway`. Its scripted outputs include
+   invalid, malicious and over-budget cases.
+5. Use property-based tests (`hypothesis`) for the math and for invariants:
+   - scoring;
+   - robust z-scores;
+   - aggregation probabilities staying within [0,1];
+   - point-in-time eligibility, so no generated cutoff can return a later version.
+
+## Fixture rules
+
+- All seeded and fixture data is **synthetic and clearly marked as synthetic**: `synthetic: true` in
+  the metadata, and IDs prefixed `syn-`. Spec §14: "Never show unlabeled illustrative data as
+  production evidence."
+- Don't commit source data with restricted rights, or any real secret.
+- Recorded HTTP fixtures may contain public-domain data only, and have credentials stripped.
+
+## Naming and structure
+
+- Test names describe behaviour, for example
+  `test_live_query_excludes_revision_published_after_cutoff`.
+- Acceptance tests live in `tests/acceptance/test_aNN_<slug>.py` and start with the spec's A-ID, so the
+  matrix below can be checked with `grep`.
+- Every bug fix, including fixes for code-review findings, comes with a regression test that fails
+  without the fix.
+
+## Acceptance traceability (spec §18)
+
+Update this table in the same change that adds or completes a test (rule 3 in CLAUDE.md).
+
+| ID | Test | Built in | Test location | Status |
+|---|---|---|---|---|
+| A01 | Duplicate ingest | S05 | `tests/acceptance/test_a01_duplicate_ingest.py` | Not started |
+| A02 | Economic revision | S04 | `tests/acceptance/test_a02_economic_revision.py` | Not started |
+| A03 | Future information | S04 (observations), S14 (dossier) | `tests/acceptance/test_a03_future_information.py` | Not started |
+| A04 | Historical replay | S04, S14 | `tests/acceptance/test_a04_historical_replay.py` | Not started |
+| A05 | Source lineage | S08 | `tests/acceptance/test_a05_source_lineage.py` | Not started |
+| A06 | Question integrity | S13 | `tests/acceptance/test_a06_question_integrity.py` | Not started |
+| A07 | Probability and citation validation | S16 | `tests/acceptance/test_a07_probability_citation_validation.py` | Not started |
+| A08 | Model failure | S17 | `tests/acceptance/test_a08_model_failure.py` | Not started |
+| A09 | Job idempotency | S09 (jobs), S17 (revisions), S19 (scores), S20 (brief) | `tests/acceptance/test_a09_job_idempotency.py` | Not started |
+| A10 | Resolution | S18 | `tests/acceptance/test_a10_resolution.py` | Not started |
+| A11 | Scoring math | S19 | `tests/acceptance/test_a11_scoring_math.py` | Not started |
+| A12 | Evaluation cutoff | S19 | `tests/acceptance/test_a12_evaluation_cutoff.py` | Not started |
+| A13 | Calibration | S19 | `tests/acceptance/test_a13_calibration.py` | Not started |
+| A14 | Prompt injection | S15, S16 | `tests/acceptance/test_a14_prompt_injection.py` | Not started |
+| A15 | Budget | S15 | `tests/acceptance/test_a15_budget.py` | Not started |
+| A16 | Restricted source | S05 (retention), S15 (provider transmission), S21 (export) | `tests/acceptance/test_a16_restricted_source.py` | Not started |
+| A17 | Brief consistency | S20 | `tests/acceptance/test_a17_brief_consistency.py` | Not started |
+| A18 | Restore | S22 | `tests/acceptance/test_a18_restore.py` plus runbook drill | Not started |
+| A19 | Competing causal paths | P2 | — | Not planned |
+| A20 | Simulation reproducibility | P3 | — | Not planned |
+| A21 | Simulation constraints | P3 | — | Not planned |
+| A22 | Scenario labelling | P2/P3 | — | Not planned |
+| A23 | Thesis falsification | P2 | — | Not planned |
+| A24 | Withdrawal and date precision | S04 | `tests/acceptance/test_a24_withdrawal_date_precision.py` | Not started |
+
+A test that spans several steps is marked `Partial (Sxx)` until its last part is in place.

@@ -1,0 +1,115 @@
+# Foresight Engine
+
+A private research platform for a single operator. It detects emerging change, produces **auditable
+probabilistic forecasts** on resolvable questions, scores them honestly against baselines, and in
+later phases explores causal hypotheses, scenarios and actor responses.
+
+> **Status: pre-implementation.** The spec, build plan and supporting docs exist. No code has been
+> written yet. Build step **S00** (repository bootstrap) hasn't started, and some PO decisions are
+> still open. See [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md).
+
+## What it does
+
+The platform combines five methods (spec §1):
+
+1. **Horizon scanning:** Detects anomalies, trends and weak signals in configured series and feeds.
+2. **Superforecasting:** Turns questions into resolvable binary contracts, with base rates,
+   evidence-grounded forecasts, revisions and proper scoring.
+3. **Systems thinking (P2):** A signed and lagged causal *hypothesis* graph.
+4. **Behavioural modelling (P2–P3):** Response profiles and simulations for institutional actors.
+5. **Strategic foresight (P2–P3):** Scenarios, signposts, and an opportunity and risk thesis register.
+
+The core product is the **point-in-time research record**. It shows what was observable, what the
+system believed at the time, how those beliefs changed, and what actually happened.
+
+### What it is not
+
+It isn't a trading bot, an execution system or a commercial product. It doesn't predict the economy
+universally, profile individuals, or crawl the web without limits. It takes no autonomous action of
+any kind. See spec §2 for the full list of non-goals.
+
+## Architecture at a glance
+
+```mermaid
+flowchart LR
+    subgraph Ingest[Evidence layer]
+        SRC[Sources: FRED/ALFRED, official feeds] --> ADP[Adapters] --> ING[Central ingestion<br/>dedupe, versioning, quarantine]
+        ING --> DB[(PostgreSQL<br/>versioned evidence and observations)]
+        ING --> SNAP[(Snapshots)]
+    end
+    subgraph Reason[Forecasting layer]
+        DB --> SIG[Signal detectors]
+        DB --> DOS[Point-in-time dossier]
+        Q[Question registry] --> DOS --> BASE[Baseline] & LLM[Model gateway + critic]
+        BASE & LLM --> REV[Immutable forecast revisions]
+    end
+    subgraph Feedback[Evaluation and delivery]
+        REV --> RES[Resolution] --> SCORE[Scoring and calibration]
+        REV & SIG & SCORE --> BRIEF[Daily brief]
+        BRIEF & REV --> UI[Next.js dashboard]
+    end
+```
+
+The system is a modular monolith: a FastAPI API, a Python worker with a PostgreSQL-backed job queue,
+PostgreSQL, and a Next.js dashboard, all run locally with Docker Compose. See the
+[spec §4](docs/strategic-foresight-system-spec.md#4-system-architecture) and [ADR-0001](docs/adr/0001-modular-monolith.md).
+
+## Repository layout (planned; pending [Q-02](docs/OPEN-QUESTIONS.md#q-02--toolchain-versions-and-repository-layout))
+
+```text
+docs/                 spec, build plan, ADRs, runbooks, model cards, generated OpenAPI schema
+src/foresight_engine/ Python modules: core, evidence, signals, forecasting, evaluation, reporting,
+                      persistence, entrypoints/{api,worker,cli}
+apps/web/             Next.js research dashboard
+domain_packs/         topic configuration (macro_us, financial_infrastructure, emerging_technology)
+tests/                unit, integration, acceptance (A01–A24), replay, fixtures
+```
+
+## Prerequisites
+
+- git
+- [uv](https://docs.astral.sh/uv/), which installs the pinned Python version
+- Docker with Compose
+- Node.js LTS and pnpm
+- GNU Make
+
+## Getting started
+
+_Available from build step S02._ The commands planned in spec §16 are:
+
+```bash
+cp .env.example .env    # fill in local values; never commit .env
+make dev                # start database, API, worker and web
+make migrate            # apply migrations
+make seed-demo          # load clearly marked synthetic data
+make test               # deterministic test suite
+make ingest             # sync configured sources
+make daily              # run the daily pipeline
+make evaluate           # score verified resolutions
+```
+
+## Documentation
+
+| Doc | Purpose |
+|---|---|
+| [System spec](docs/strategic-foresight-system-spec.md) | Target design and requirements |
+| [Build plan](docs/BUILD-PLAN.md) | Ordered build steps, Definition of Done, progress |
+| [Open questions](docs/OPEN-QUESTIONS.md) | Product Owner decision register |
+| [ADRs](docs/adr/README.md) | Architecture decisions |
+| [Data model](docs/DATA-MODEL.md) | Schema as implemented |
+| [Testing strategy](docs/TESTING-STRATEGY.md) | Test layers and acceptance traceability |
+| [Glossary](docs/GLOSSARY.md) | Domain vocabulary |
+| [Engineering principles](ENGINEERING-PRINCIPLES.md) | Design and code-quality rules |
+| [CLAUDE.md](CLAUDE.md) | Working rules for Claude Code in this repo |
+
+Runbooks (`docs/runbooks/`), model cards (`docs/model-cards/`) and the generated API schema
+(`docs/api/`) are created by the build steps that need them.
+
+## Safety and data handling
+
+- Research only. Nothing in the system executes trades, transfers money, contacts anyone or publishes
+  externally.
+- Each source's license and retention policy is enforced, and restricted content is never sent to a
+  model provider.
+- Secrets are supplied through the environment only.
+- Forecasts are probabilities, not certainties. Scenarios are conditional explorations, not forecasts.

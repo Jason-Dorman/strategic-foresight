@@ -1,0 +1,102 @@
+# ADR-0002 — Repository layout and toolchain
+
+- **Status:** Proposed. Awaiting PO approval in [Q-02](../OPEN-QUESTIONS.md#q-02--toolchain-versions-and-repository-layout).
+- **Deciders:** PO, Claude
+- **Spec references:** §4.2, §16
+- **Related questions:** Q-01, Q-02
+
+## Context
+
+Spec §16 proposes this layout: `apps/{api,web,worker}`, `packages/{core,evidence,...}`,
+`domain_packs/`, `tests/` and `infra/`. It also says: "Use a single Python workspace or package
+initially; directories are module boundaries, not a mandate for individually published packages."
+Laid out literally in Python, `packages/core` would need either path hacks or one `pyproject.toml` per
+directory. That is overhead the spec explicitly says isn't required.
+
+The spec asks for strict typing, linting, formatting, migration checks, CI, pinned dependencies and a
+lockfile. The engineering principles add a cyclomatic-complexity limit of under 10, with 5 as the
+ideal.
+
+The workstation already has: Python 3.12.3, uv 0.12, Docker 29 with Compose v5, Node 22.20, pnpm 11,
+GNU Make 4.3, the psql 16 client and gh.
+
+## Decision (proposed)
+
+### Layout
+
+The spec's module boundaries are kept, inside one importable Python package. `apps/web` stays where the
+spec puts it.
+
+```text
+strategic-foresight/
+  README.md  CLAUDE.md  ENGINEERING-PRINCIPLES.md
+  docs/                       # spec, build plan, ADRs, runbooks, model cards, generated API schema
+  src/foresight_engine/
+    core/                     # spec packages/core
+    evidence/                 #   └─ adapters/ (infrastructure: HTTP, FRED, feeds, snapshot store)
+    signals/
+    forecasting/              #   └─ adapters/ (LLM provider clients)
+    evaluation/
+    reporting/
+    persistence/              # SQLAlchemy models, repositories, Alembic migrations
+    foresight/                # P2
+    simulation/               # P3
+    entrypoints/
+      api/                    # spec apps/api  (FastAPI routers and wiring)
+      worker/                 # spec apps/worker (scheduler and job runner)
+      cli/                    # make ingest / daily / evaluate / seed-demo
+  apps/web/                   # Next.js research dashboard
+  domain_packs/{macro_us,financial_infrastructure,emerging_technology}/
+  tests/{unit,integration,acceptance,replay,fixtures}/
+  infra/terraform/            # only when hosting is approved (Q-07)
+  compose.yaml  pyproject.toml  uv.lock  Makefile  .env.example  .github/workflows/
+```
+
+Here is how the spec's paths map to the proposed ones:
+
+| Spec path | Proposed path |
+|---|---|
+| `apps/api`, `apps/worker` | `src/foresight_engine/entrypoints/{api,worker}` |
+| `packages/<module>` | `src/foresight_engine/<module>` |
+
+### Toolchain
+
+Exact versions are pinned in the lockfiles at S00, after a compatibility check (spec §4.2: "pin stable
+dependency versions after compatibility tests").
+
+| Concern | Choice |
+|---|---|
+| Python | 3.13, managed by `uv`, pinned in `.python-version`. 3.14 is acceptable if every dependency ships wheels for it. |
+| Packaging and environments | `uv` with `uv.lock` |
+| Format and lint | `ruff`, with mccabe `max-complexity = 10` |
+| Types | `mypy --strict` with the pydantic plugin |
+| Tests | `pytest`, `hypothesis`, and `testcontainers` per ADR-0004 |
+| Layering | `import-linter` (ADR-0001) |
+| Backend | FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2.x, Alembic, psycopg 3, httpx |
+| Analysis | NumPy, pandas, SciPy, statsmodels, each added only when a step needs it |
+| Database | PostgreSQL 17 (Docker image) |
+| Web | Node 24 LTS, pnpm, Next.js (App Router), TypeScript strict, ESLint, Vitest with Testing Library, and Playwright from S21 |
+| API client | TypeScript client generated from the committed OpenAPI schema (e.g. `openapi-typescript`), so the web app can't drift from the API |
+| Secret scanning | `gitleaks` in pre-commit and CI |
+| CI | GitHub Actions, if Q-01 confirms GitHub |
+
+## Consequences
+
+- One `pyproject.toml` and one lockfile. Module boundaries are enforced by `import-linter`, not by
+  packaging.
+- The layout differs from spec §16, so the spec gets an "See ADR-0002" note once this ADR is accepted
+  (Q-15).
+- Generating the API client turns API drift into a compile error in the web app.
+
+## Alternatives considered
+
+- **Spec layout literally, as a uv workspace with one member per package:** Faithful to the spec, but
+  it means 9 or more `pyproject.toml` files and cross-member version management for no benefit at MVP
+  scale.
+- **Poetry:** It isn't installed. uv is faster and is already present.
+- **Python 3.12 (system):** Works, but reaches end of life sooner. uv makes the interpreter version
+  independent of the system Python.
+
+## Revisit when
+
+A module needs to be released or deployed independently.

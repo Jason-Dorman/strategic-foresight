@@ -1,0 +1,708 @@
+# Build Plan — Foresight Engine
+
+**Scope of this plan:** First release = **P0 Foundation + P1 Forecasting MVP**, as defined in
+[the system spec §3 and §17](strategic-foresight-system-spec.md#3-scope-and-milestones).
+P2–P4 are only outlined here. They get a detailed plan once the PO has passed the P1 gate.
+
+**How to use this plan**
+
+- Build the steps in order. Each step is a small vertical slice that can be reviewed on its own.
+  Don't start a step until the steps it depends on are `Done`.
+- Before starting a step, check [OPEN-QUESTIONS.md](OPEN-QUESTIONS.md) for any PO decision that blocks
+  it. If one is still open, **ask the PO**. Don't assume an answer.
+- Every step must meet the [Definition of Done](#definition-of-done-applies-to-every-step).
+- When a step finishes, update the [progress table](#progress) and add an entry to the
+  [completion log](#completion-log).
+- If you need to change a step's scope, ask the PO first. Then record the change here.
+
+Status values: `Not started` · `In progress` · `In review` (code review running or fixes pending) ·
+`Done` · `Blocked (Q-xx)`.
+
+---
+
+## Progress
+
+| Step | Title | Spec IDs | Status |
+|---|---|---|---|
+| S00 | Repository bootstrap and quality gates | FND-01 (part) | Not started |
+| S01 | Core contracts: time, clock, IDs, config, errors, logging | FND-01 (part) | Not started |
+| S02 | Local runtime skeleton (DB, API health, worker, web) | FND-01 | Not started |
+| S03 | Schema foundation and integration-test harness | FND-02 | Not started |
+| S04 | Point-in-time observation retrieval | FND-02, FND-03 (part) | Not started |
+| S05 | Ingestion framework (adapter contract, central ingestion, quarantine, snapshots) | FND-02, FND-03 (part) | Not started |
+| S06 | FRED/ALFRED adapter and `macro_us` series pack | FND-03 | Not started |
+| S07 | Vertical slice: auth, series API, minimal series UI | FND-03, FND-06 (part) | Not started |
+| S08 | Official release feed adapter and source lineage | FND-04 | Not started |
+| S09 | Durable job system and scheduler | FND-05 | Not started |
+| S10 | P0 research API and evidence/source UI | FND-06 | Not started |
+| S11 | P0 gate: demo seed, failure drills, runbooks | P0 gate | Not started |
+| S12 | Signal detection and curated qualitative signals | FC-01 | Not started |
+| S13 | Question registry and lifecycle | FC-02 | Not started |
+| S14 | Evidence retrieval, frozen dossiers, baseline engine | FC-03 | Not started |
+| S15 | Model gateway, budget ledger, model registry | FC-04 (part) | Not started |
+| S16 | Forecast worker, critic and citation validation | FC-04 | Not started |
+| S17 | Forecast revisions, aggregation, forecast job | FC-05 | Not started |
+| S18 | Resolution workflow | FC-06 (part) | Not started |
+| S19 | Scoring, cohorts and calibration | FC-06 | Not started |
+| S20 | Daily pipeline and daily brief | FC-07 (part) | Not started |
+| S21 | P1 dashboard | FC-07 | Not started |
+| S22 | Operational readiness | FC-09 | Not started |
+| S23 | Forward evaluation launch and P1 gate | FC-08, P1 gate | Not started |
+
+### Step dependencies
+
+```mermaid
+flowchart LR
+    subgraph P0[P0 Foundation]
+        S00[S00 Bootstrap] --> S01[S01 Core contracts] --> S02[S02 Runtime skeleton] --> S03[S03 Schema]
+        S03 --> S04[S04 Point-in-time retrieval]
+        S03 --> S05[S05 Ingestion framework]
+        S04 & S05 --> S06[S06 FRED/ALFRED]
+        S06 --> S07[S07 Vertical slice + auth]
+        S05 --> S08[S08 Official feed + lineage]
+        S05 --> S09[S09 Jobs + scheduler]
+        S07 & S08 & S09 --> S10[S10 P0 API + evidence UI]
+        S10 --> S11[S11 P0 gate]
+    end
+    subgraph P1[P1 Forecasting MVP]
+        S12[S12 Signals]
+        S13[S13 Question registry]
+        S14[S14 Dossiers + baselines]
+        S15[S15 Model gateway + budget]
+        S16[S16 Forecast worker + critic]
+        S17[S17 Revisions + aggregation]
+        S18[S18 Resolution]
+        S19[S19 Scoring + calibration]
+        S20[S20 Daily pipeline + brief]
+        S21[S21 Dashboard]
+        S22[S22 Ops readiness]
+        S23[S23 Forward evaluation + P1 gate]
+    end
+    S11 -.->|P0 sign-off| P1
+    S09 & S10 --> S12
+    S10 --> S13
+    S04 & S13 --> S14
+    S01 & S03 --> S15
+    S14 & S15 --> S16
+    S16 & S09 --> S17
+    S13 --> S18
+    S17 & S18 --> S19
+    S12 & S17 & S19 --> S20
+    S20 --> S21
+    S20 --> S22
+    S21 & S22 --> S23
+```
+
+P1 steps don't start until the PO has signed off P0 at S11. Within P1, S15 can be built in parallel
+with S12–S14.
+
+---
+
+## Definition of Done (applies to every step)
+
+This combines the spec's ticket definition of done (§20), [ENGINEERING-PRINCIPLES.md](../ENGINEERING-PRINCIPLES.md)
+and the project rules in [CLAUDE.md](../CLAUDE.md).
+
+1. **Scope:** Everything listed under *Scope* is built, and nothing listed under *Out of scope*.
+   Scope changes need PO approval.
+2. **Tests first where practical.** Unit tests are deterministic: no network, no paid calls, and the
+   clock and RNG are injected. Persistence code has integration tests against real PostgreSQL. Every
+   acceptance test listed for the step (A01–A24, see [TESTING-STRATEGY.md](TESTING-STRATEGY.md)) is
+   automated and passing.
+3. **Quality gates are green.** `make check` passes: format, lint (including complexity ≤ 10), strict
+   type check, import-layer contracts and all tests. For web code it also passes typecheck, lint and
+   unit tests.
+4. **Migrations:** Migrations apply cleanly to an empty database, and the model and migration drift
+   check is empty.
+5. **Code review:** Run `/code-review` on the step's changes. Fix every valid finding and add a
+   regression test for each bug fixed. Re-run the gates. Record any finding you dismiss, with the
+   reason, in the completion log. Steps marked **Security review: yes** also run `/security-review`,
+   and its valid findings are fixed the same way.
+6. **Engineering-principles checklist:** Answer the Code Review Checklist in ENGINEERING-PRINCIPLES.md
+   for the step's changes. Fix any violation or justify it.
+7. **Docs in lockstep:** Update every doc listed under the step's *Docs*, plus anything the
+   [lockstep table in CLAUDE.md](../CLAUDE.md#documentation-lockstep) requires. That includes the
+   progress table and completion log in this file.
+8. **Assumptions and limitations** are written down in the module docstring, the ADR, the model card
+   or the runbook, whichever fits.
+9. **No silent assumptions.** Any decision that belongs to the PO was asked and is recorded in
+   OPEN-QUESTIONS.md.
+
+---
+
+## Phase P0 — Foundation
+
+### S00 — Repository bootstrap and quality gates
+
+- **Goal:** Set up a reproducible workspace with the quality gates in place before any domain code exists.
+- **Depends on:** none. **PO inputs:** Q-01 (version control and remote), Q-02 (toolchain), Q-03 (commit policy).
+- **Scope:**
+  - Version control:
+    - `git init`
+    - `.gitignore`, which must ignore `.env`, snapshot dirs, `node_modules` and caches
+    - `.editorconfig`
+  - Python workspace:
+    - `pyproject.toml`, with a `uv` lockfile and `.python-version`
+    - Layout per [ADR-0002](adr/0002-repository-layout-and-toolchain.md)
+  - Python quality tools:
+    - `ruff` for format and lint, with mccabe `max-complexity = 10`
+    - `mypy --strict` with the pydantic plugin
+    - `pytest`, with `hypothesis` available
+    - `import-linter` contracts that encode the dependency direction in [ADR-0001](adr/0001-modular-monolith.md)
+  - `Makefile` with these targets: `check`, `fmt`, `lint`, `typecheck`, `test`, `test-unit` and
+    `test-integration`. The other spec targets are added in the steps that implement them.
+  - Pre-commit hooks for ruff, mypy and `gitleaks` secret scanning.
+  - `.env.example`, holding placeholders only.
+  - CI workflow running `make check` (if Q-01 confirms GitHub).
+- **Out of scope:** Any domain code, Docker services and the web app.
+- **Acceptance:**
+  - `make check` passes on a clean clone.
+  - A deliberately bad import (core → persistence) fails `import-linter`.
+  - A function with complexity > 10 fails lint.
+  - A fake secret fails the pre-commit scan.
+- **Docs:** README (prerequisites and setup), CLAUDE.md (commands section), ADR-0002 status → Accepted.
+- **Security review:** no.
+
+### S01 — Core contracts: time, clock, IDs, config, errors, logging
+
+- **Goal:** Build the dependency-free domain foundation that every other module builds on (spec §16:
+  "core contracts → no infrastructure dependencies").
+- **Depends on:** S00.
+- **Scope:** `core` module:
+  - `Clock` port with system and fixed or fake implementations.
+  - `RandomSource` port, seeded.
+  - UUID generation behind a port.
+  - UTC-only datetime value type, which rejects naive datetimes.
+  - `TimePrecision` and `AvailabilityConfidence` enums.
+  - Conversion of date-only release times to conservative end-of-day in a named timezone (spec §5.3).
+  - Typed settings via `pydantic-settings`, including the global kill switch (spec §15).
+  - Domain error taxonomy that maps to spec §11 error codes.
+  - Structured JSON logging that redacts secrets.
+- **Out of scope:** Persistence and HTTP.
+- **Acceptance:**
+  - Unit tests cover timezone boundaries, including DST transitions in `America/New_York`.
+  - Date-only → end-of-day conversion is tested.
+  - Naive datetimes are rejected.
+  - Settings validation is tested.
+  - Secrets are redacted in log output.
+- **Docs:** GLOSSARY (time terms if refined), `.env.example`, README config section.
+- **Security review:** no.
+
+### S02 — Local runtime skeleton
+
+- **Goal:** One command starts the database, API, worker and web app with passing health checks (FND-01).
+- **Depends on:** S01. **PO inputs:** none blocking.
+- **Scope:**
+  - `compose.yaml` with PostgreSQL, using the version from ADR-0002.
+  - FastAPI app factory with dependency wiring.
+  - `GET /health/live` and `GET /health/ready`. Ready checks the DB connection.
+  - Worker entrypoint stub that starts, logs and shuts down gracefully.
+  - Next.js plus TypeScript (strict) skeleton under `apps/web`, with a placeholder page that calls the
+    health endpoint.
+  - `make dev`.
+- **Out of scope:** Auth, schema and the job system.
+- **Acceptance:**
+  - On a clean clone, `make dev` brings up all four processes.
+  - Both health checks pass.
+  - `/health/ready` reports not-ready when the DB is stopped.
+  - Web lint, typecheck and test run in `make check`.
+- **Docs:** README (getting started), CLAUDE.md commands.
+- **Security review:** no.
+
+### S03 — Schema foundation and integration-test harness
+
+- **Goal:** Versioned, append-only storage with database-enforced invariants (FND-02).
+- **Depends on:** S02.
+- **Scope:**
+  - SQLAlchemy 2.x models and Alembic migrations for `sources`, `source_cursors`, `series`,
+    `observations`, `evidence`, `job_runs` and `audit_events` (spec §10.2).
+  - UUID primary keys and `timestamptz` everywhere.
+  - Check constraints, plus unique keys for version identity.
+  - Separate nullable `available_at`, `published_at`, `event_time`, `vintage_at` and `ingested_at`,
+    with precision and confidence columns.
+  - Missing values stored distinct from zero.
+  - Repository ports defined in the domain modules and implemented in `persistence`.
+  - Integration-test harness running against ephemeral PostgreSQL (ADR-0004).
+  - `make migrate`.
+- **Out of scope:** Claims, signals and question tables, which arrive with their steps.
+- **Acceptance:**
+  - Migrations apply to an empty DB.
+  - The drift check is empty.
+  - Integration tests prove that observation versions can't be overwritten, and that duplicate
+    source/version identity is rejected.
+  - Audit events are append-only: an update or delete is refused by a trigger or by privileges.
+- **Docs:** [DATA-MODEL.md](DATA-MODEL.md) (implemented tables and invariants), ADR-0004 → Accepted.
+- **Security review:** no.
+
+### S04 — Point-in-time observation retrieval
+
+- **Goal:** Make temporal correctness provable before any adapter or model exists (spec §5.3, §10.3, §20).
+- **Depends on:** S03.
+- **Scope:**
+  - An as-of observation query that takes `cutoff` and `mode` (live or replay).
+  - Live mode requires `available_at <= T AND ingested_at <= T`. Rows with a null `available_at` are
+    excluded.
+  - The query picks the latest eligible version **before** validity filtering, so tombstones suppress
+    older versions.
+  - Replay mode is a separate code path. It requires verified availability and a `historical_replay` tag.
+  - Synthetic fixtures for revisions, withdrawals, date-only releases and timezone boundaries.
+- **Out of scope:** Text evidence retrieval and dossiers (S14).
+- **Acceptance:**
+  - A02 (economic revision) passes.
+  - A24 (withdrawal and date precision) passes.
+  - The observation half of A03 (future information) passes.
+  - The observation half of A04 (replay isolation) passes.
+- **Docs:** DATA-MODEL (PIT rules), TESTING-STRATEGY traceability.
+- **Security review:** no.
+
+### S05 — Ingestion framework
+
+- **Goal:** One central, idempotent path from adapter output to stored, versioned records (spec §5.2, §5.4).
+- **Depends on:** S03.
+- **Scope:**
+  - Adapter protocol: `discover(cursor, window)`, `fetch(item)`, `normalize(raw)` and `healthcheck()`.
+    Adapters return typed envelopes and never write to tables.
+  - Central ingestion service that:
+    - validates envelopes;
+    - computes the canonical content hash;
+    - deduplicates on upstream id plus hash, giving an idempotent acknowledgement;
+    - quarantines bad items with a reason;
+    - versions corrections;
+    - writes tombstones;
+    - advances the cursor only after commit.
+  - Snapshot store port, with a local-disk implementation and content-addressed paths.
+  - Source registry loaded from domain-pack config, enforcing each source's retention/license policy.
+  - Hardened HTTP client:
+    - source allowlist;
+    - blocks private and link-local destinations;
+    - verifies redirects and DNS;
+    - size and time limits;
+    - per-source rate limit.
+- **Out of scope:** Any concrete adapter except a fake test adapter.
+- **Acceptance:**
+  - A01 (duplicate ingest) passes.
+  - Retention-policy enforcement passes (the retention half of A16).
+  - SSRF tests are blocked: private IP, redirect to a private IP, and DNS rebinding.
+  - The cursor is unchanged when a commit fails.
+- **Docs:** ADR for snapshot storage if a decision is made. DATA-MODEL. How to write a new adapter
+  (section in `docs/runbooks/adding-a-source.md`).
+- **Security review:** **yes** (SSRF, untrusted content).
+
+### S06 — FRED/ALFRED adapter and `macro_us` series pack
+
+- **Goal:** Ingest real public macro series with their full vintage history (FND-03).
+- **Depends on:** S04, S05. **PO inputs:** Q-08 (FRED API key), Q-09 (initial series shortlist).
+- **Scope:**
+  - FRED/ALFRED adapter that uses real-time periods and vintage dates.
+  - `domain_packs/macro_us` with the source allowlist entry and series definitions.
+  - Recorded HTTP fixtures, so tests make no network calls.
+  - An opt-in live smoke test.
+  - `make ingest` (synchronous CLI until S09).
+- **Out of scope:** Scheduling (S09).
+- **Acceptance:**
+  - The configured series sync.
+  - A revised observation keeps its original version.
+  - As-of queries return the correct vintage, against recorded fixtures.
+  - Re-running the sync creates no duplicates.
+- **Docs:** Domain-pack README, runbook `adding-a-source.md` (FRED example), README.
+- **Security review:** no.
+
+### S07 — Vertical slice: auth, series API, minimal series UI
+
+- **Goal:** Finish the smallest end-to-end slice in spec §20: one series, from adapter through API to UI.
+- **Depends on:** S06. **PO inputs:** Q-06 (auth approach).
+- **Scope:**
+  - Single-operator authentication per Q-06, applied to all `/api/v1` research endpoints. Health
+    stays public.
+  - `GET /api/v1/sources` and `GET /api/v1/series/{id}/observations?as_of=&mode=`.
+  - Cursor pagination.
+  - Machine-readable error envelope.
+  - OpenAPI generated from the Pydantic models, with a generated TypeScript client in `apps/web`.
+  - Minimal web page that shows a series' observations and vintages as of a chosen date.
+- **Out of scope:** Evidence browser and job endpoints (S10).
+- **Acceptance:**
+  - Unauthenticated requests are rejected.
+  - The as-of API matches the PIT repository results.
+  - The OpenAPI spec is committed, and a CI check fails if it drifts from the code.
+  - The UI renders vintages.
+- **Docs:** `docs/api/openapi.json` (generated), README, ADR for auth.
+- **Security review:** **yes** (auth).
+
+### S08 — Official release feed adapter and source lineage
+
+- **Goal:** Ingest text evidence from at least one permitted official feed, with honest timestamps and
+  lineage (FND-04).
+- **Depends on:** S05. **PO inputs:** Q-10 (which official feed(s)).
+- **Scope:**
+  - Feed adapter (e.g., Federal Reserve press releases) that captures publication and availability
+    metadata, the original timestamp text and the source link.
+  - Retention per source policy.
+  - Exact dedupe, then a near-duplicate and lineage clustering pass, so syndicated copies share one
+    `lineage_id`.
+  - Remote content is stored as untrusted data and never interpreted.
+- **Out of scope:** LLM claim extraction (see Q-12).
+- **Acceptance:**
+  - Feed items ingest with correct metadata.
+  - Duplicates are idempotent.
+  - A05 (source lineage) passes on a syndication fixture.
+- **Docs:** Domain-pack README, `adding-a-source.md`, DATA-MODEL (lineage).
+- **Security review:** no (covered by S05) unless the adapter adds new fetch paths.
+
+### S09 — Durable job system and scheduler
+
+- **Goal:** At-least-once job execution with idempotent writes (FND-05, spec §12).
+- **Depends on:** S05.
+- **Scope:**
+  - `job_runs` ledger.
+  - Workers claim jobs with a transaction plus `FOR UPDATE SKIP LOCKED`.
+  - Leases, which are renewed and reclaimed when they expire.
+  - Bounded retries, using exponential backoff with jitter.
+  - Dead-letter status, plus audited manual replay.
+  - Idempotency keys.
+  - Elapsed time measured with a monotonic clock.
+  - One cron scheduler using `America/New_York` per config.
+  - `sync_source` and `normalize_evidence` jobs.
+  - The kill switch stops network jobs.
+- **Out of scope:** The daily pipeline orchestration (S20).
+- **Acceptance:**
+  - The job half of A09 passes: a crash after commit followed by a retry creates no duplicate.
+  - Lease expiry and recovery work.
+  - A duplicate enqueue is rejected or merged.
+  - The cursor is not advanced after a failed commit.
+  - Concurrent workers never double-process a job.
+- **Docs:** `docs/runbooks/jobs.md` (states, replay, dead letters), DATA-MODEL, ADR-0003 → Accepted.
+- **Security review:** no.
+
+### S10 — P0 research API and evidence/source UI
+
+- **Goal:** The operator can inspect sources, vintages, evidence versions and freshness (FND-06).
+- **Depends on:** S07, S08, S09.
+- **Scope:**
+  - API endpoints:
+    - `GET /sources/{id}/status`
+    - `POST /ingestion/jobs`, returning 202 plus a job id and taking an `Idempotency-Key`; reusing a key
+      with a conflicting payload returns 409
+    - `GET /jobs/{id}`
+    - `GET /evidence` (PostgreSQL full-text search and filters)
+    - `GET /evidence/{id}` (provenance and version history)
+  - Web screens: **Sources** (last success, cadence, stale, retention, failed jobs) and **Evidence**
+    (search, versions, lineage, original link).
+- **Acceptance:**
+  - API contract tests pass.
+  - Idempotency 409 behaviour is tested.
+  - The stale-source flag is driven by cadence config.
+  - UI component tests pass.
+- **Docs:** OpenAPI regenerated, README feature list.
+- **Security review:** no.
+
+### S11 — P0 gate
+
+- **Goal:** Meet the P0 release gate in spec §17.
+- **Depends on:** S10.
+- **Scope:**
+  - `make seed-demo`, which seeds clearly marked synthetic fixtures only.
+  - Failure drills: a source outage and a DB failure during ingestion must not corrupt committed records.
+  - Runbooks: `local-dev.md`, `daily-sync.md` and `incident-source-failure.md`.
+  - Three consecutive daily syncs with the expected coverage, recorded as evidence.
+- **Acceptance:**
+  - All P0 gate conditions are demonstrated and recorded in the completion log.
+  - The PO signs off on P0.
+- **Docs:** Runbooks, README status, this plan.
+- **Security review:** no.
+
+---
+
+## Phase P1 — Forecasting MVP
+
+### S12 — Signal detection and curated qualitative signals
+
+- **Goal:** Reproducible detectors on configured series, and an operator workflow for qualitative
+  signals (FC-01, spec §5.5).
+- **Depends on:** S09, S10.
+- **Scope:**
+  - `signals`, `signal_evidence` and `signal_observations` tables. The `claims` table is added for
+    curated notes.
+  - Detector registry with versioned parameters.
+  - Robust z-score detector using median/MAD over prior observations only, with sparse and zero-MAD
+    fallbacks.
+  - Threshold-crossing or multi-window growth detector.
+  - Persistence, cooldown and minimum-sample settings.
+  - Signal states: candidate, confirmed and dismissed (with a reason).
+  - Curated operator-note source.
+  - `detect_signals` job.
+  - `GET /signals` and `GET /signals/{id}`.
+  - **Signals** screen.
+- **Acceptance:**
+  - Detector math is covered by unit and property tests.
+  - The detectors never read future observations.
+  - Each signal records its exact inputs, parameters and threshold.
+  - A signal is idempotent per detector, window and entity.
+- **Docs:** DATA-MODEL, GLOSSARY (anomaly/trend/break/weak signal/driver), domain-pack detector
+  config docs, OpenAPI.
+- **Security review:** no.
+
+### S13 — Question registry and lifecycle
+
+- **Goal:** Treat forecast questions as immutable, versioned contracts (FC-02, spec §6.1, §6.5).
+- **Depends on:** S10.
+- **Scope:**
+  - `questions` and `question_versions` tables.
+  - Binary-only contract schema.
+  - Lifecycle state machine: Draft → UnderReview → Active → Closed → PendingResolution →
+    Resolved/Void, plus Superseded.
+  - The contract is frozen on approval. Material changes create a successor version.
+  - Duplicate detection by canonical key.
+  - Audit events.
+  - Endpoints: `POST /questions`, `POST /questions/{id}/versions`,
+    `POST /question-versions/{id}/approve` and `GET /questions/{id}`.
+  - Review checklist (usefulness, observability, horizon, ambiguity, duplication, authority) captured
+    on approval.
+- **Acceptance:**
+  - A06 (question integrity) passes.
+  - Illegal state transitions are rejected.
+  - Approval without the required contract fields is rejected (`INVALID_CONTRACT`).
+- **Docs:** DATA-MODEL, GLOSSARY, OpenAPI, `docs/runbooks/question-review.md`.
+- **Security review:** no.
+
+### S14 — Evidence retrieval, frozen dossiers, baseline engine
+
+- **Goal:** A reproducible, leakage-free input set and an outside-view prior for every forecast
+  (FC-03, spec §5.3, §6.3).
+- **Depends on:** S04, S13.
+- **Scope:**
+  - Point-in-time evidence retrieval using PostgreSQL FTS, filtered by eligibility at the cutoff.
+  - Dossier builder that freezes evidence IDs and observation versions, along with the query, rank,
+    cutoff and input hashes.
+  - `dossier_items` with an XOR check constraint.
+  - Baseline methods, versioned:
+    - smoothed reference-class frequency, `(s+1)/(n+2)`;
+    - persistence / no-change;
+    - an explicitly labelled uninformative 0.5.
+  - Reference-class metadata: inclusion rules, period, sample size and known biases.
+  - Missing reference classes are reported, never fabricated.
+- **Acceptance:**
+  - Full A03 passes: post-cutoff, unknown-availability and resolution data cannot enter a dossier.
+  - Full A04 passes.
+  - The same inputs produce an identical dossier hash.
+  - The baseline is reproducible from stored inputs.
+- **Docs:** DATA-MODEL, `docs/model-cards/baselines.md`.
+- **Security review:** no.
+
+### S15 — Model gateway, budget ledger, model registry
+
+- **Goal:** Provider-neutral, budget-bounded and injection-resistant access to an LLM (FC-04 part,
+  spec §6.4, §12, §15).
+- **Depends on:** S01, S03. **PO inputs:** Q-04 (LLM provider and model), Q-05 (spend caps).
+- **Scope:**
+  - `ModelGateway` port with a deterministic fake client (used by all tests) and one real provider
+    adapter.
+  - Requests and responses are schema-validated.
+  - Untrusted content is isolated from system instructions, and the model has no tools.
+  - `model_versions` registry covering provider, model id, prompt hash, code version, parameters and
+    training cutoff.
+  - Atomic spend reservation before each call, reconciled afterwards. Ambiguous billing stays charged.
+  - Daily and monthly caps.
+  - Timeouts and the kill switch.
+  - Failed calls are recorded as attempts.
+  - Restricted-source content is blocked from provider transmission.
+- **Acceptance:**
+  - A14 (prompt injection) passes against the fake client, plus a contract-level test.
+  - A15 (budget) passes with concurrent workers.
+  - The transmission half of A16 passes.
+  - The provider smoke test is opt-in only.
+- **Docs:** ADR (provider choice), `.env.example`, `docs/model-cards/forecast-model.md` (initial),
+  README config.
+- **Security review:** **yes** (secrets, prompt injection, data egress).
+
+### S16 — Forecast worker, critic and citation validation
+
+- **Goal:** Get a structured, evidence-grounded model forecast and validate it before anything is
+  aggregated (FC-04, spec §6.4).
+- **Depends on:** S14, S15.
+- **Scope:**
+  - Forecast worker that takes a frozen question and dossier and returns the spec §6.4 JSON schema.
+  - Validator checks:
+    - probability is in [0,1];
+    - cited evidence exists, is eligible and is in the dossier;
+    - counterevidence is present;
+    - the forecast is relevant to the question.
+  - Separate critic pass.
+  - Rationale is stored as a concise summary only, with no hidden chain-of-thought requested.
+  - `candidate_forecasts` with a validation status.
+- **Acceptance:**
+  - A07 (probability and citation validation) passes.
+  - Invalid outputs never reach aggregation.
+- **Docs:** Model card (prompt and version, known limitations), DATA-MODEL.
+- **Security review:** no (covered by S15) unless prompts change trust boundaries.
+
+### S17 — Forecast revisions, aggregation, forecast job
+
+- **Goal:** Immutable, idempotent forecast history with honest fallbacks (FC-05, spec §6.4–6.5).
+- **Depends on:** S16, S09.
+- **Scope:**
+  - `forecast_revisions` table.
+  - Aggregation policy `forecast-policy-v1`: `0.5*baseline + 0.5*model`, versioned, with identity
+    calibration.
+  - Baseline-only fallback, clearly labelled. Defer when no baseline exists.
+  - Stale marking.
+  - Revision, dossier and candidates are written in one transaction, then published after commit.
+  - Delta in percentage points, evidence added and removed, and the reason for the change.
+  - Meaningful-move alert at a configurable 10 pp, with deduplication.
+  - `forecast_question` job with a cooldown.
+  - Endpoints: `POST /question-versions/{id}/forecast-jobs`, `GET /question-versions/{id}/forecasts`
+    and `GET /forecasts/{id}/dossier`.
+  - `as_of` validation: not in the future, not after close, not before approval.
+- **Acceptance:**
+  - A08 (model failure) passes.
+  - The forecast half of A09 passes.
+  - `QUESTION_CLOSED` and `REPLAY_NOT_ALLOWED` errors are tested.
+  - Model-only, baseline-only and aggregate forecasts are stored so they can be evaluated separately.
+- **Docs:** DATA-MODEL, OpenAPI, model card (aggregation policy), runbook `jobs.md`.
+- **Security review:** no.
+
+### S18 — Resolution workflow
+
+- **Goal:** Auditable YES/NO/VOID outcomes with a correction path (FC-06 part, spec §10.1).
+- **Depends on:** S13.
+- **Scope:**
+  - Append-only `resolution_events` table, with the current resolution as a projection.
+  - Operations: propose, confirm, void with a reason, and audited correction.
+  - `propose_resolution` job, run after the due date. It stays pending until the authority is
+    verified by the operator.
+  - `POST /question-versions/{id}/resolutions`.
+  - **Resolution queue** screen.
+- **Acceptance:**
+  - The YES, NO, VOID and correction paths of A10 pass.
+  - No resolution happens without operator confirmation.
+- **Docs:** DATA-MODEL, `docs/runbooks/resolution.md`, OpenAPI.
+- **Security review:** no.
+
+### S19 — Scoring, cohorts and calibration
+
+- **Goal:** Honest prospective evaluation (FC-06, spec §13).
+- **Depends on:** S17, S18.
+- **Scope:**
+  - `scores` table, with versioned metrics:
+    - Brier;
+    - log loss, with versioned clipping and exact-0/1 failures reported;
+    - BSS against a matched baseline, undefined when the baseline Brier score is 0.
+  - Checkpoints (opening, −30d, −7d), with at most one score per question per checkpoint and metric.
+  - Matched exclusions, with coverage and fallback rates.
+  - Calibration bins with counts and Wilson intervals. Empty bins show no estimate.
+  - Question families.
+  - Replay cohort kept separate from live.
+  - `evaluate_resolved` job, idempotent per score version.
+  - `GET /evaluation` and `make evaluate`.
+  - **Evaluation** screen.
+- **Acceptance:**
+  - A11 (scoring math: 0.09 / 0.25 / 0.64) passes.
+  - A12 (evaluation cutoff) passes.
+  - A13 (calibration) passes.
+  - Rescoring after a correction is idempotent.
+- **Docs:** `docs/model-cards/evaluation-metrics.md`, DATA-MODEL, OpenAPI.
+- **Security review:** no.
+
+### S20 — Daily pipeline and daily brief
+
+- **Goal:** Produce a scheduled daily run and a brief built only from committed records (FC-07 part,
+  spec §12.1, §14.1).
+- **Depends on:** S12, S17, S19. **PO inputs:** Q-11 (daily delivery time).
+- **Scope:**
+  - Daily pipeline: run lock → sync → QC and coverage → freeze cutoff → detect → forecast due
+    questions → resolution review → evaluate → brief.
+  - Degraded-coverage paths.
+  - `briefs` table, with frozen references and a unique edition per day.
+  - Deterministic template brief, plus optional LLM compression. The compression must not change any
+    number or add an unsourced claim, and a consistency check enforces this.
+  - `GET /briefs/latest` and `GET /briefs/{id}`.
+  - `make daily`.
+- **Acceptance:**
+  - A17 (brief consistency) passes.
+  - The brief part of A09 passes.
+  - A partial brief lists its missing sections when a source or the model fails.
+- **Docs:** `docs/runbooks/daily-sync.md` → `daily-pipeline.md`, OpenAPI, README.
+- **Security review:** no.
+
+### S21 — P1 dashboard
+
+- **Goal:** Deliver the research screens in spec §14 for P1.
+- **Depends on:** S20.
+- **Scope:**
+  - **Today** screen: coverage and cutoff, important changes, biggest revisions, counterevidence,
+    research actions.
+  - **Forecast register**.
+  - **Forecast detail** screen: contract, probability history, evidence for and against, baseline,
+    model disagreement, cutoff.
+  - Polish of the Signals, Resolution and Evaluation screens.
+  - Every probability is labelled as a forecast, a baseline or a simulation.
+  - Stale warnings sit above the fold.
+  - CSV, JSON and Markdown export for permitted data.
+- **Acceptance:**
+  - Component tests check probability labelling and stale-warning placement.
+  - An end-to-end smoke test (Playwright) runs over the seeded synthetic data.
+- **Docs:** README (screens), screenshots optional.
+- **Security review:** no.
+
+### S22 — Operational readiness
+
+- **Goal:** Meet FC-09 and spec §15.
+- **Depends on:** S20.
+- **Scope:**
+  - Encrypted backup procedure and a restore drill (A18).
+  - Secret scanning in CI, already present since S00 and verified here.
+  - Model outage test.
+  - Prometheus-compatible metrics and alerts for staleness, failed jobs and spend.
+  - Full `/security-review` of the codebase.
+  - Runbooks: `backup-restore.md`, `incident-model-outage.md`, `budget.md`.
+- **Acceptance:**
+  - A18 (restore) passes.
+  - The outage drill degrades to the deterministic baseline and brief.
+  - The security review's findings are fixed or accepted by the PO.
+- **Docs:** Runbooks, README ops section.
+- **Security review:** **yes** (whole system).
+
+### S23 — Forward evaluation launch and P1 gate
+
+- **Goal:** Start real prospective scoring (FC-08) and pass the P1 gate.
+- **Depends on:** S21, S22. **PO inputs:** Q-13 (initial question set), Q-14 (resolution reviewer).
+- **Scope:**
+  - At least 10 PO-approved live questions with mixed lead times and baseline types.
+  - A synthetic full question-to-resolution demo.
+  - Gate evidence recorded.
+- **Acceptance:**
+  - The P1 gate in spec §17 is met.
+  - No claim of forecasting skill is made.
+  - The PO signs off.
+- **Docs:** README status, this plan, completion log.
+- **Security review:** no.
+
+---
+
+## P2–P4 outline (not yet planned in detail)
+
+- **P2:** Typed causal hypothesis graph with review, theme workspace, qualitative actor profiles,
+  scenarios with signposts, and the thesis register (A19, A22, A23).
+- **P3:** One bounded actor-based simulation with a model card, reproducibility and sensitivity
+  analysis (A20, A21, A22).
+- **P4:** More domain packs and sources, ensembles and calibration, external benchmarks and exports.
+
+Plan these with the PO after the P1 gate. Spec §17 says not to add graph infrastructure unless measured
+query needs justify it.
+
+---
+
+## Completion log
+
+Add one entry per completed step, newest first.
+
+```text
+### Sxx — <title> — YYYY-MM-DD
+- Commit(s): <sha or range>
+- Acceptance tests: <ids passing>
+- Code review: <n findings; n fixed; dismissed: <id — reason>>
+- Security review: <n/a | summary>
+- Docs updated: <list>
+- Assumptions / limitations / follow-ups: <list, with OPEN-QUESTIONS ids if any>
+```
+
+_No steps completed yet._

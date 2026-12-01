@@ -1,0 +1,271 @@
+# CLAUDE.md
+
+Guidance for Claude Code when working in this repository.
+
+## What this project is
+
+**Foresight Engine** is a private research platform for a single operator. It ingests point-in-time
+evidence, detects signals, produces calibrated and auditable binary forecasts, and scores those
+forecasts against matched baselines. Later phases add causal hypotheses, scenarios and actor
+simulation. The durable asset is the **auditable, point-in-time research record**, not fluent text.
+It is a research tool only: no trading, transfers, outreach or other autonomous action.
+
+**Current release target:** P0 Foundation + P1 Forecasting MVP.
+
+## Source-of-truth documents
+
+Read the relevant ones before you work.
+
+| Doc | Use it for |
+|---|---|
+| [docs/strategic-foresight-system-spec.md](docs/strategic-foresight-system-spec.md) | Target design, requirements, acceptance tests (§18). This is the authority on *what* to build. |
+| [ENGINEERING-PRINCIPLES.md](ENGINEERING-PRINCIPLES.md) | *How* to build it. Mandatory (rule 1). |
+| [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) | Step order, scope, acceptance criteria, Definition of Done, progress and completion log. |
+| [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md) | PO decisions: answered and still pending. Check it before starting any step. |
+| [docs/adr/](docs/adr/README.md) | Architecture decisions and deviations from the spec. |
+| [docs/GLOSSARY.md](docs/GLOSSARY.md) | Domain vocabulary. Code names must match it. |
+| [docs/TESTING-STRATEGY.md](docs/TESTING-STRATEGY.md) | Test layers, determinism rules, A01–A24 traceability. |
+| [docs/DATA-MODEL.md](docs/DATA-MODEL.md) | The schema as implemented, invariants and deviations. |
+
+---
+
+## Project rules (mandatory)
+
+### Rule 1 — Follow the engineering principles
+
+Apply [ENGINEERING-PRINCIPLES.md](ENGINEERING-PRINCIPLES.md) to every change. In this codebase that
+means:
+
+- **One responsibility per function or class.** Avoid names containing "Manager", "Helper" or "And".
+- **Ports and dependency inversion:**
+  - Domain code depends on `Protocol` ports.
+  - Concrete implementations (DB, HTTP, LLM, clock, RNG, filesystem) are injected by the entrypoints.
+  - No globals, no service locators, and no control-flag parameters that switch behaviour. Use separate
+    functions or polymorphism instead.
+- **Composition over inheritance.** Only use inheritance where a subclass is truly substitutable (LSP).
+- **Cyclomatic complexity ≤ 10, and aim for ≤ 5.** Ruff enforces the limit of 10. Exceeding it is
+  allowed only when the domain genuinely requires it, and then with a comment explaining why.
+- **Tests first where practical.** Every behaviour change and every bug fix comes with a regression
+  test. Don't refactor without tests.
+- **Small, explicit interfaces.** Make dependencies explicit and expose as little as possible.
+- **Watch for the code smells the principles list** (duplication, long methods, feature envy, data
+  clumps, switch statements). Fix them in the step that introduces them.
+
+### Rule 2 — Code review after every build step
+
+When a [BUILD-PLAN](docs/BUILD-PLAN.md) step is built:
+
+1. Make sure all the step's changes are visible as a diff, either as the step branch against `main`
+   or as uncommitted changes.
+2. Run `/code-review` on those changes.
+   - Use the default or `high` effort level.
+   - Use `max` or `ultra` only if the PO explicitly asks for it.
+3. If the step is marked **Security review: yes**, also run `/security-review`.
+4. Check each finding before acting on it. For every valid finding:
+   - Fix it.
+   - Add a regression test.
+   - Re-run `make check`.
+5. If the fixes were substantial, review the fixes again.
+6. Answer the Code Review Checklist in ENGINEERING-PRINCIPLES.md for the step.
+7. Record the results in the BUILD-PLAN completion log: the number of findings, how many were fixed,
+   and each dismissed finding with its reason.
+8. A step is not `Done` until all of this is complete.
+
+### Rule 3 — Docs in lockstep with the code
+
+Update the documentation **in the same change** as the code it describes, never "later". Use the
+[lockstep table](#documentation-lockstep) below. Before you mark a step done, `grep` the docs for names
+you changed (endpoints, tables, settings, make targets) and fix any stale references. Prefer generated
+docs, such as OpenAPI and the TypeScript client, over hand-written duplicates, and don't copy the spec
+into other docs. Link to it instead.
+
+### Rule 4 — The user is the Product Owner: ask, don't assume
+
+- If a requirement is ambiguous, or a decision belongs to the PO, **stop and ask the PO**. Don't pick
+  an answer and carry on.
+- PO decisions include:
+  - scope, priorities and non-goals;
+  - choice of data source, license or provider;
+  - spend;
+  - authentication and deployment;
+  - which questions to forecast;
+  - resolution judgments;
+  - deviations from the spec;
+  - new heavyweight dependencies or infrastructure;
+  - anything that is hard to reverse or faces the outside world.
+- Check [OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md) first. If a question is new, add it with a
+  proposed default and then ask. Use the AskUserQuestion tool when it's available, and put a
+  recommended option first.
+- A proposed default is **not** an answer. Never build on it until the PO confirms.
+- Record each answer, with its date, in OPEN-QUESTIONS.md, and propagate it to the affected docs and
+  ADRs.
+- You may keep working on parts of a step that don't depend on the unanswered question. Say clearly
+  what is waiting for an answer.
+- Engineering choices *inside* agreed scope that are easy to reverse (internal names, function
+  structure, test layout) don't need to go to the PO. Make them and state them.
+
+### Rule 5 — Diagrams are Mermaid
+
+Every diagram in docs, ADRs, runbooks, model cards and PR descriptions is written as a fenced
+` ```mermaid ` block. Don't use ASCII art, image files or other diagram formats. Directory trees in
+` ```text ` blocks are fine because they aren't diagrams.
+
+---
+
+## Per-step workflow
+
+```mermaid
+flowchart TD
+    A[Pick next step in BUILD-PLAN] --> B{Blocking Q in OPEN-QUESTIONS?}
+    B -->|Yes| C[Ask PO, record answer] --> B
+    B -->|No| D[Set status In progress, branch per Q-03]
+    D --> E[Write failing tests: unit, integration, acceptance A-IDs]
+    E --> F[Implement smallest change to pass]
+    F --> G[make check green]
+    G --> H[Update docs per lockstep table]
+    H --> I["/code-review (+ /security-review if flagged)"]
+    I --> J{Valid findings?}
+    J -->|Yes| K[Fix + regression test] --> G
+    J -->|No| L[Completion log, status Done, report to PO]
+```
+
+Commit and push behaviour follows the PO's answer to
+[Q-03](docs/OPEN-QUESTIONS.md#q-03--commit-and-branch-policy-for-claude). Until Q-03 is answered,
+don't commit unless asked. At the end of each step, give the PO a short report: what was built, the
+review findings and fixes, the docs updated, and any open questions.
+
+---
+
+## Domain invariants (never violate)
+
+These come from the spec. Breaking one of them is a defect, however convenient it might be.
+
+1. **All timestamps are UTC** (`timestamptz`, timezone-aware `datetime`). Naive datetimes are
+   rejected. Keep the original timestamp text and its precision.
+2. **Point-in-time eligibility.** Live retrieval at T requires `available_at <= T AND ingested_at <= T`.
+   A null `available_at` is ineligible. Never assign a publication time to an unknown availability. A
+   series' observation period is not its release date. Date-only releases use the conservative end of
+   that day.
+3. **Append-only history.** These are never updated or deleted:
+   - observation and evidence versions
+   - approved question contracts
+   - forecast revisions
+   - dossiers
+   - resolution events
+   - audit events
+
+   Corrections create new versions or events.
+4. **Live and replay are separate code paths and cohorts.** Replay is tagged and never mixed into live
+   metrics.
+5. **Forecasts:**
+   - Every forecast has a predeclared baseline.
+   - Probabilities are in [0,1]. Exactly 0 and exactly 1 are reserved for outcomes that are logically
+     certain.
+   - Invalid model output never reaches aggregation.
+   - Fall back to a *labelled* baseline-only forecast, or mark the forecast stale. Never fabricate a
+     fresh forecast.
+6. **LLMs are reasoning components, not sources of truth:**
+   - Their output is schema-validated.
+   - Citations must refer to eligible dossier items.
+   - A model's self-rated confidence is not calibrated uncertainty.
+   - Request a concise rationale, never hidden chain-of-thought.
+7. **Remote content is untrusted data.** Keep it isolated from instructions. Model output never
+   triggers tool calls, shell commands or network actions.
+8. **Labelling:** Every displayed probability is labelled as a forecast, a baseline or a simulation
+   frequency. Synthetic data is always marked as synthetic. Stale warnings are never hidden.
+9. **Licensing:** Each source's retention, export and provider-transmission policy is enforced in code.
+10. **Execution:** No autonomous execution: no trading, transfers, outreach or external publication.
+11. **Secrets** never appear in source code, logs, prompts, fixtures or the frontend. Use `.env`, which
+    is git-ignored, and `.env.example` with placeholders.
+12. **Spend:** Every LLM call reserves budget atomically before it runs. The caps are hard limits.
+
+## Architecture (see [ADR-0001](docs/adr/0001-modular-monolith.md), [ADR-0002](docs/adr/0002-repository-layout-and-toolchain.md))
+
+- **Modular monolith.** Python code lives in `src/foresight_engine/` (layout pending Q-02). The web app
+  is `apps/web` (Next.js). Domain packs live in `domain_packs/`.
+- **Dependency direction**, enforced by `import-linter`:
+  - `core` imports no other project module.
+  - Domain modules (`evidence`, `signals`, `forecasting`, `evaluation`, `reporting`) depend only on
+    `core` and the domain edges allowed in ADR-0001.
+  - `persistence` and the `*.adapters` subpackages implement ports.
+  - `entrypoints` wire everything together, and nothing imports them.
+- **Cross-layer loops** go through persisted records and jobs, never recursive LLM calls.
+- **Infrastructure:** Don't add Kafka, a graph DB, Kubernetes, a vector service or an agent framework
+  without an ADR and PO approval.
+
+## Commands
+
+The targets below are **planned**. Each becomes real in the step shown. Keep this table in sync with
+the `Makefile`.
+
+| Command | Purpose | Available from |
+|---|---|---|
+| `make check` | Format check, lint, typecheck, import contracts, all tests (Python and web) | S00 |
+| `make fmt` / `make lint` / `make typecheck` | Individual quality gates | S00 |
+| `make test` / `make test-unit` / `make test-integration` | Test suites | S00 / S03 |
+| `make dev` | Start the DB, API, worker and web app locally | S02 |
+| `make migrate` | Apply Alembic migrations | S03 |
+| `make ingest` | Sync configured sources | S06 (synchronous), S09 (enqueued) |
+| `make openapi` | Regenerate `docs/api/openapi.json` and the web client | S07 |
+| `make seed-demo` | Seed clearly marked synthetic fixtures | S11 |
+| `make evaluate` | Score eligible verified resolutions | S19 |
+| `make daily` | Run the daily pipeline | S20 |
+| `make smoke` | Opt-in live provider smoke tests (network, possibly paid) | S06 / S15 |
+
+## Conventions
+
+- **Python:**
+  - Strict typing on every boundary. Use Pydantic models for external input and output, and frozen
+    dataclasses or Pydantic models for domain values. Prefer value objects over primitives such as
+    `Probability` and `UtcDatetime`.
+  - Use `Protocol` for ports.
+  - Docstrings state assumptions and limitations.
+- **Database:**
+  - Every schema change is an Alembic migration.
+  - Invariants are enforced with constraints or triggers where possible, not only in application code.
+  - Never use `create_all` outside throwaway scripts.
+- **API:**
+  - REST under `/api/v1`.
+  - UTC ISO 8601 timestamps and cursor pagination.
+  - Research endpoints take explicit `as_of` and `mode` parameters.
+  - Errors use the codes from spec §11.
+  - Expensive operations return `202` and a job id.
+  - Mutations take an `Idempotency-Key`; reusing a key with a conflicting payload returns `409`.
+- **Web:**
+  - TypeScript strict.
+  - Use the generated API client only, never hand-written fetch types.
+- **Tests:** See [TESTING-STRATEGY.md](docs/TESTING-STRATEGY.md). Unit tests never touch the network,
+  a paid API, the system clock or an unseeded RNG.
+- **Dependencies:**
+  - Pin them in the lockfiles.
+  - Justify each new runtime dependency in the step's completion log.
+  - Heavyweight additions need an ADR and PO approval.
+- **Config:** Every setting lives in typed settings. Each new environment variable goes into
+  `.env.example`, with a comment, in the same change.
+
+## Documentation lockstep
+
+| When you change… | Also update, in the same change |
+|---|---|
+| DB schema or migration | [DATA-MODEL.md](docs/DATA-MODEL.md) (tables, invariants, ER diagram, deviations) |
+| An API endpoint or its request/response | `make openapi` (regenerates `docs/api/openapi.json` and the web client); README if the change is user-facing |
+| A setting or environment variable | `.env.example`; README configuration section |
+| A make target or developer workflow | README; the Commands table above |
+| A job type, pipeline stage, or operating procedure | The relevant runbook in `docs/runbooks/` |
+| A source adapter or domain pack | The domain pack's README; `docs/runbooks/adding-a-source.md` |
+| A baseline, aggregation policy, prompt, detector or metric version | The relevant model card in `docs/model-cards/` |
+| An architecture or technology choice, or a deviation from the spec | A new ADR and the ADR index; the spec note per Q-15 |
+| A domain term (new or renamed) | [GLOSSARY.md](docs/GLOSSARY.md) |
+| An acceptance test (added or passing) | The traceability table in [TESTING-STRATEGY.md](docs/TESTING-STRATEGY.md) |
+| Step status | [BUILD-PLAN.md](docs/BUILD-PLAN.md): the progress table and completion log |
+| A PO answer | [OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md), plus every doc the answer affects |
+| Project status or capabilities | README "Status" and "Features" sections |
+
+## Don'ts
+
+- Don't build the LLM layer before the evidence layer is temporally correct (spec §20).
+- Don't claim forecasting skill, or call a model "validated", because the code runs or the tests pass.
+- Don't automate a desktop UI to get around data-access limits, and don't retain content a source's
+  policy forbids.
+- Don't commit restricted data, real secrets, or `.env`.
+- Don't add features outside the current step's scope. Raise them with the PO.
