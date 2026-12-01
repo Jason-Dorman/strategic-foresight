@@ -4,9 +4,11 @@ A private research platform for a single operator. It detects emerging change, p
 probabilistic forecasts** on resolvable questions, scores them honestly against baselines, and in
 later phases explores causal hypotheses, scenarios and actor responses.
 
-> **Status: foundation in progress.** Build step **S00** (repository bootstrap and quality gates) is
-> done. The Python workspace, the module skeleton, the quality gates, pre-commit hooks and CI are in
-> place. There is no application functionality yet. Next step: **S01** (core contracts). See
+> **Status: foundation in progress.** Build steps **S00** (repository bootstrap and quality gates)
+> and **S01** (core contracts) are done. In place: quality gates, CI, UTC-only time types with
+> DST-safe conservative availability, clock/ID/randomness ports, typed settings, a domain error
+> taxonomy and redacting JSON logging. There is no runnable application yet. Next step: **S02**
+> (local runtime skeleton). See
 > [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md).
 
 ## What it does
@@ -108,6 +110,35 @@ make seed-demo          # S11: load clearly marked synthetic data
 make evaluate           # S19: score verified resolutions
 make daily              # S20: run the daily pipeline
 ```
+
+## Configuration
+
+Settings are typed and validated in `src/foresight_engine/core/settings.py`. They're read in this
+order, and the first one found wins:
+
+1. `FORESIGHT_*` environment variables
+2. a local `.env` file
+3. the defaults
+
+`.env.example` lists every setting with an explanation.
+
+- An unknown `FORESIGHT_*` key, in the environment or in `.env`, is rejected, so a typo fails loudly.
+- Keys without the prefix are ignored, so `.env` can also configure other tools.
+- Empty values mean "unset".
+- Errors name the setting but never print its value.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `FORESIGHT_LOG_LEVEL` | `INFO` | Minimum level of the structured JSON log on stderr. Case-insensitive. |
+| `FORESIGHT_KILL_SWITCH` | `false` | Global stop for every network or model-provider job. The job runner enforces it from S09, and the model gateway from S15. |
+
+Logs are one JSON object per line, with UTC timestamps. These are redacted before anything is
+written:
+
+- values under sensitive names (`password`, `DBPassword`, `accessToken`, `api_keys`, `Authorization`
+  headers, …), in `extra` fields, message arguments, pydantic models and dataclasses;
+- every secret setting's value, including escaped forms;
+- `SecretStr` and `SecretBytes` values.
 
 ## Documentation
 

@@ -1,0 +1,175 @@
+"""UTC-only timestamps and the vocabulary of time semantics (spec 5.2-5.3, GLOSSARY "Time").
+
+Every timestamp in the system is a timezone-aware ``datetime`` in UTC. A naive datetime is
+rejected rather than given a guessed zone: guessing is how information from the future leaks
+into a forecast. The original timestamp text and its precision are recorded separately.
+
+Assumption: release dates map to timezones through IANA names (``zoneinfo``); the ``tzdata``
+package supplies the database where the operating system does not.
+"""
+
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from enum import StrEnum
+from typing import Annotated, NewType
+from zoneinfo import ZoneInfo
+
+from pydantic import AfterValidator
+
+UtcDateTime = NewType("UtcDateTime", datetime)
+"""A timezone-aware ``datetime`` whose ``tzinfo`` is UTC. Construct one with :func:`as_utc`."""
+
+
+class InvalidInstantError(ValueError):
+    """A datetime that does not denote exactly one representable instant.
+
+    A ``ValueError`` so that pydantic reports it as a validation error.
+    """
+
+
+class NaiveDatetimeError(InvalidInstantError):
+    """A datetime without timezone information reached code that requires an instant."""
+
+
+class NonexistentLocalTimeError(InvalidInstantError):
+    """A local time that a daylight-saving transition skipped, so it denotes no instant."""
+
+
+class InstantOutOfRangeError(InvalidInstantError):
+    """The instant falls outside the range ``datetime`` can represent in UTC."""
+
+
+def as_utc(value: datetime) -> UtcDateTime:
+    """Return the same instant expressed in UTC.
+
+    An ambiguous local time (repeated when clocks fall back) is resolved by its ``fold``
+    attribute, which is an explicit choice. Code that builds local datetimes from source text
+    must set ``fold`` deliberately or reject the ambiguity (from S05).
+
+    Raises:
+        NaiveDatetimeError: ``value`` has no timezone, so the instant it denotes is unknown.
+        NonexistentLocalTimeError: ``value`` lies in a daylight-saving gap and never occurred.
+        InstantOutOfRangeError: the instant cannot be represented in UTC.
+    """
+    if value.utcoffset() is None:
+        raise NaiveDatetimeError(
+            f"datetime {value.isoformat()} has no timezone; refusing to guess one"
+        )
+    utc_value = _to_utc(value)
+    if _was_skipped(value, utc_value):
+        raise NonexistentLocalTimeError(
+            f"local time {value.replace(tzinfo=None).isoformat()} in {value.tzinfo} was skipped "
+            "by a daylight-saving transition; refusing to guess an instant"
+        )
+    return UtcDateTime(utc_value)
+
+
+def _to_utc(value: datetime) -> datetime:
+    try:
+        return value.astimezone(UTC)
+    except OverflowError as error:
+        raise InstantOutOfRangeError(
+            f"datetime {value.isoformat()} is outside the representable range in UTC"
+        ) from error
+
+
+def _was_skipped(value: datetime, utc_value: datetime) -> bool:
+    """True when converting back from UTC does not reproduce the same local wall time."""
+    round_trip = _local_date_time(utc_value, value.tzinfo)
+    return round_trip != value.replace(tzinfo=None, fold=0)
+
+
+def _local_date_time(instant: datetime, zone: tzinfo | None) -> datetime:
+    """Naive local wall time of ``instant`` in ``zone`` (fold cleared, for comparisons)."""
+    try:
+        return instant.astimezone(zone).replace(tzinfo=None, fold=0)
+    except OverflowError as error:
+        raise InstantOutOfRangeError(
+            f"{instant.isoformat()} has no local time in {zone}"
+        ) from error
+
+
+UtcDateTimeField = Annotated[UtcDateTime, AfterValidator(as_utc)]
+"""Pydantic field type: parses ISO 8601, rejects naive values and normalises to UTC."""
+
+
+class TimePrecision(StrEnum):
+    """Granularity a source actually provides for a timestamp. Values are persisted."""
+
+    SECOND = "second"
+    MINUTE = "minute"
+    HOUR = "hour"
+    DAY = "day"
+    MONTH = "month"
+    QUARTER = "quarter"
+    YEAR = "year"
+
+
+class AvailabilityConfidence(StrEnum):
+    """How an ``available_at`` value was established. Values are persisted.
+
+    An availability that cannot be established at all is stored as a null ``available_at``,
+    which makes the item ineligible for live forecasting (spec 5.3).
+    """
+
+    VERIFIED = "verified"
+    """Machine-readable timestamp from the publishing authority or an archival record."""
+
+    PUBLISHER_STATED = "publisher_stated"
+    """Time the source claims it published; not independently verified."""
+
+    CONSERVATIVE_ESTIMATE = "conservative_estimate"
+    """Derived conservatively from coarser data, e.g. end of day for a date-only release."""
+
+
+_MICROSECOND = timedelta(microseconds=1)
+
+
+def available_at_for_release_date(release_date: date, zone: ZoneInfo) -> UtcDateTime:
+    """Conservative availability for a release known only by its local date (spec 5.3).
+
+    Returns the last instant whose local date in ``zone`` is ``release_date``, so the release is
+    never eligible for a cutoff inside its own local day (acceptance test A24). Record it with
+    ``TimePrecision.DAY`` and ``AvailabilityConfidence.CONSERVATIVE_ESTIMATE``.
+
+    Daylight-saving transitions at the end of the day are handled exactly:
+
+    * clocks falling back at midnight repeat 23:59:59.999999; the *later* occurrence is used;
+    * clocks springing forward over 23:59:59.999999; the day ends just before the transition.
+
+    Raises:
+        NonexistentLocalTimeError: the zone skipped ``release_date`` entirely (e.g. Samoa,
+            2011-12-30), so no release can have happened on it.
+        InstantOutOfRangeError: the end of the day cannot be represented in UTC.
+    """
+    end_of_day = datetime.combine(release_date, time.max, tzinfo=zone)
+    later = _to_utc(end_of_day.replace(fold=1))  # the later instant if 23:59:59.999999 repeats
+    if not _was_skipped(end_of_day, later):
+        return UtcDateTime(later)
+    # 23:59:59.999999 was skipped, so the day ends just before a forward jump. Bracket it from
+    # the start of the day (on the date) to the old-offset reading of 23:59:59.999999 (after it).
+    start_of_day = datetime.combine(release_date, time.min, tzinfo=zone)
+    first_instant = _to_utc(start_of_day)  # fold=0: the earlier instant if midnight repeats
+    if _was_skipped(start_of_day, first_instant):
+        # Both ends of the day fall in the gap, so the whole date was skipped. (Assumes no zone
+        # has two forward jumps on one date, which holds for all of tzdata.)
+        raise NonexistentLocalTimeError(f"{release_date} never occurred in {zone}")
+    return _last_instant_on_local_date(
+        release_date, zone, on_date=first_instant, after_date=_to_utc(end_of_day.replace(fold=0))
+    )
+
+
+def _last_instant_on_local_date(
+    local_date: date, zone: ZoneInfo, *, on_date: datetime, after_date: datetime
+) -> UtcDateTime:
+    """Bisect to the microsecond for the last instant whose local date is ``local_date``.
+
+    Requires ``on_date`` to fall on ``local_date`` and ``after_date`` to fall after it, with the
+    local date changing exactly once in between (true inside one transition bracket).
+    """
+    while after_date - on_date > _MICROSECOND:
+        middle = on_date + (after_date - on_date) // 2
+        if _local_date_time(middle, zone).date() == local_date:
+            on_date = middle
+        else:
+            after_date = middle
+    return UtcDateTime(on_date)

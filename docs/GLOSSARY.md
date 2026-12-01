@@ -34,6 +34,10 @@ same change.
 | Time precision | The granularity of a timestamp: instant, minute, day, month and so on. A date-only release is treated as available at the conservative end of that day in the source's timezone. |
 | Cutoff / `as_of` (T) | The instant a forecast or query is evaluated at. Live eligibility requires `available_at <= T` and `ingested_at <= T`. |
 | Mode | `live` means prospective and contemporaneous. `historical_replay` means a reconstruction using archived versions whose availability has been verified. Replay results are kept out of live metrics and labelled as possibly contaminated. |
+| `UtcDateTime` | The code type for an instant: a timezone-aware `datetime` in UTC, built with `as_utc()`. Pydantic models use `UtcDateTimeField`. Naive datetimes are rejected (`NaiveDatetimeError`). So are local times skipped by a daylight-saving transition (`NonexistentLocalTimeError`), because they denote no instant. So are instants outside the representable range (`InstantOutOfRangeError`). All three are `InvalidInstantError`s. An ambiguous fall-back time is resolved by its explicit `fold`. |
+| Conservative end of day | `available_at_for_release_date(date, zone)`: the last instant whose local date is the release date. Where clocks fall back at midnight, it is the later of the repeated instants. Where clocks spring forward over midnight, it is the instant just before the transition. A date the zone skipped entirely (e.g. Samoa, 2011-12-30) raises `NonexistentLocalTimeError`. |
+| `TimePrecision` | The persisted granularity of a timestamp: `second`, `minute`, `hour`, `day`, `month`, `quarter` or `year`. |
+| `AvailabilityConfidence` | How an `available_at` was established. The persisted values are: `verified` (from a machine-readable authority or archival record); `publisher_stated` (the source's own claim, not independently checked); `conservative_estimate` (derived from coarser data, e.g. end of the local day for a date-only release). Unknown availability is a null `available_at`, not a confidence level. |
 
 ## Signals
 
@@ -79,6 +83,8 @@ same change.
 
 | Term | Meaning |
 |---|---|
+| Ports (core) | `Clock` (wall-clock UTC instants), `MonotonicClock` (elapsed time), `IdGenerator` (UUIDs) and `RandomSource` (seeded pseudo-randomness). Domain code receives these by injection. System implementations live in `core/system.py`. Deterministic ones (`FixedClock`, `ManualMonotonicClock`, `SequentialIdGenerator`, `SeededRandomSource`) serve tests and replay. |
+| Domain error | An expected, operator-meaningful failure that carries one spec §11 `ErrorCode`, e.g. `QuestionClosedError` → `QUESTION_CLOSED`. |
 | Job run | A durable queued unit of work, with a lease, attempts and an idempotency key (ADR-0003). |
 | Dead letter | A job that ran out of retries. Replaying it is a manual, audited action. |
 | Kill switch | A global configuration flag that stops all network and model jobs. |

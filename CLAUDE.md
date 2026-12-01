@@ -159,8 +159,9 @@ At the end of each step, give the PO a short report:
 
 These come from the spec. Breaking one of them is a defect, however convenient it might be.
 
-1. **All timestamps are UTC** (`timestamptz`, timezone-aware `datetime`). Naive datetimes are
-   rejected. Keep the original timestamp text and its precision.
+1. **All timestamps are UTC** (`timestamptz`, `UtcDateTime` built with `as_utc()`). Naive
+   datetimes and local times skipped by DST are rejected. Keep the original timestamp text and its
+   precision.
 2. **Point-in-time eligibility.** Live retrieval at T requires `available_at <= T AND ingested_at <= T`.
    A null `available_at` is ineligible. Never assign a publication time to an unknown availability. A
    series' observation period is not its release date. Date-only releases use the conservative end of
@@ -283,7 +284,7 @@ exist. Targets marked *planned* are added in the step shown. All Python tools ru
 - **Python:**
   - Strict typing on every boundary. Use Pydantic models for external input and output, and frozen
     dataclasses or Pydantic models for domain values. Prefer value objects over primitives such as
-    `Probability` and `UtcDatetime`.
+    `Probability` and `UtcDateTime`.
   - Use `Protocol` for ports.
   - Docstrings state assumptions and limitations.
 - **Database:**
@@ -306,8 +307,18 @@ exist. Targets marked *planned* are added in the step shown. All Python tools ru
   - Pin them in the lockfiles.
   - Justify each new runtime dependency in the step's completion log.
   - Heavyweight additions need an ADR and PO approval.
-- **Config:** Every setting lives in typed settings. Each new environment variable goes into
-  `.env.example`, with a comment, in the same change.
+- **Config:** Every setting lives in typed settings (`core/settings.py`, `FORESIGHT_` prefix,
+  immutable). Each new environment variable goes into `.env.example`, with a comment, in the same
+  change. Secrets are `SecretStr` or `SecretBytes` fields, at any nesting depth, so
+  `Settings.secret_values()` can feed them to log redaction. Unknown `FORESIGHT_*` keys are
+  rejected, and error messages never echo values.
+- **Logging:** Use stdlib `logging.getLogger(__name__)`, and put structured data in
+  `extra={...}` fields rather than in the message text. Entrypoints call
+  `configure_logging(settings.log_level, settings.secret_values())` once. The redaction rules
+  live in `core/redaction.py`, and logging never raises to the caller. Never log a secret
+  deliberately: redaction is a safety net, not a licence.
+- **Errors:** Expected domain failures raise a `core.errors.DomainError` subclass carrying a spec
+  §11 code. Programming errors raise standard exceptions.
 
 ## Documentation lockstep
 
