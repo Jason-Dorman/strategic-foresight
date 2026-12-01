@@ -121,12 +121,15 @@ and the project rules in [CLAUDE.md](../CLAUDE.md).
 6. **Engineering-principles checklist:** Answer the Code Review Checklist in ENGINEERING-PRINCIPLES.md
    for the step's changes. Fix any violation or justify it.
 7. **Docs in lockstep:** Update every doc listed under the step's *Docs*, plus anything the
-   [lockstep table in CLAUDE.md](../CLAUDE.md#documentation-lockstep) requires. That includes the
-   progress table and completion log in this file.
+   [lockstep table in CLAUDE.md](../CLAUDE.md#documentation-lockstep) requires. That includes:
+   - the spec sections affected by the step (Q-15);
+   - the progress table and completion log in this file.
 8. **Assumptions and limitations** are written down in the module docstring, the ADR, the model card
    or the runbook, whichever fits.
 9. **No silent assumptions.** Any decision that belongs to the PO was asked and is recorded in
    OPEN-QUESTIONS.md.
+10. **Handoff:** The work is left uncommitted. The PO gets a step report with a suggested commit
+    message. The PO commits, pushes and merges (Q-03).
 
 ---
 
@@ -135,10 +138,10 @@ and the project rules in [CLAUDE.md](../CLAUDE.md).
 ### S00 — Repository bootstrap and quality gates
 
 - **Goal:** Set up a reproducible workspace with the quality gates in place before any domain code exists.
-- **Depends on:** none. **PO inputs:** Q-01 (version control and remote), Q-02 (toolchain), Q-03 (commit policy).
+- **Depends on:** none. **PO inputs:** Q-01, Q-02, Q-03 and Q-15 are all answered. The repository
+  already exists on GitHub.
 - **Scope:**
-  - Version control:
-    - `git init`
+  - Repository hygiene:
     - `.gitignore`, which must ignore `.env`, snapshot dirs, `node_modules` and caches
     - `.editorconfig`
   - Python workspace:
@@ -153,14 +156,15 @@ and the project rules in [CLAUDE.md](../CLAUDE.md).
     `test-integration`. The other spec targets are added in the steps that implement them.
   - Pre-commit hooks for ruff, mypy and `gitleaks` secret scanning.
   - `.env.example`, holding placeholders only.
-  - CI workflow running `make check` (if Q-01 confirms GitHub).
+  - GitHub Actions CI workflow running `make check`.
 - **Out of scope:** Any domain code, Docker services and the web app.
 - **Acceptance:**
   - `make check` passes on a clean clone.
   - A deliberately bad import (core → persistence) fails `import-linter`.
   - A function with complexity > 10 fails lint.
   - A fake secret fails the pre-commit scan.
-- **Docs:** README (prerequisites and setup), CLAUDE.md (commands section), ADR-0002 status → Accepted.
+- **Docs:** README (prerequisites and setup), CLAUDE.md (commands section), and the **spec §16**
+  repository layout and toolchain, rewritten to match ADR-0002 (Q-15).
 - **Security review:** no.
 
 ### S01 — Core contracts: time, clock, IDs, config, errors, logging
@@ -697,7 +701,8 @@ Add one entry per completed step, newest first.
 
 ```text
 ### Sxx — <title> — YYYY-MM-DD
-- Commit(s): <sha or range>
+- Suggested commit message: <message> (the PO commits; add the sha here afterwards if useful)
+- Spec sections updated: <none | §x.y …>
 - Acceptance tests: <ids passing>
 - Code review: <n findings; n fixed; dismissed: <id — reason>>
 - Security review: <n/a | summary>

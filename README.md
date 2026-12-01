@@ -5,8 +5,8 @@ probabilistic forecasts** on resolvable questions, scores them honestly against 
 later phases explores causal hypotheses, scenarios and actor responses.
 
 > **Status: pre-implementation.** The spec, build plan and supporting docs exist. No code has been
-> written yet. Build step **S00** (repository bootstrap) hasn't started, and some PO decisions are
-> still open. See [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md).
+> written yet. Build step **S00** (repository bootstrap) is unblocked and ready to start. The PO
+> decisions for later steps are still open. See [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md).
 
 ## What it does
 
@@ -54,7 +54,7 @@ The system is a modular monolith: a FastAPI API, a Python worker with a PostgreS
 PostgreSQL, and a Next.js dashboard, all run locally with Docker Compose. See the
 [spec §4](docs/strategic-foresight-system-spec.md#4-system-architecture) and [ADR-0001](docs/adr/0001-modular-monolith.md).
 
-## Repository layout (planned; pending [Q-02](docs/OPEN-QUESTIONS.md#q-02--toolchain-versions-and-repository-layout))
+## Repository layout (planned; [ADR-0002](docs/adr/0002-repository-layout-and-toolchain.md))
 
 ```text
 docs/                 spec, build plan, ADRs, runbooks, model cards, generated OpenAPI schema
@@ -68,9 +68,9 @@ tests/                unit, integration, acceptance (A01–A24), replay, fixture
 ## Prerequisites
 
 - git
-- [uv](https://docs.astral.sh/uv/), which installs the pinned Python version
-- Docker with Compose
-- Node.js LTS and pnpm
+- [uv](https://docs.astral.sh/uv/), which installs the pinned Python version (3.13)
+- Docker with Compose (PostgreSQL 17 runs in a container)
+- Node.js 24 LTS and pnpm
 - GNU Make
 
 ## Getting started

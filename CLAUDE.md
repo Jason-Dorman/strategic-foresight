@@ -18,7 +18,7 @@ Read the relevant ones before you work.
 
 | Doc | Use it for |
 |---|---|
-| [docs/strategic-foresight-system-spec.md](docs/strategic-foresight-system-spec.md) | Target design, requirements, acceptance tests (§18). This is the authority on *what* to build. |
+| [docs/strategic-foresight-system-spec.md](docs/strategic-foresight-system-spec.md) | Design, requirements, acceptance tests (§18). This is the authority on *what* to build, and it is kept in step with the code (Q-15). |
 | [ENGINEERING-PRINCIPLES.md](ENGINEERING-PRINCIPLES.md) | *How* to build it. Mandatory (rule 1). |
 | [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) | Step order, scope, acceptance criteria, Definition of Done, progress and completion log. |
 | [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md) | PO decisions: answered and still pending. Check it before starting any step. |
@@ -55,8 +55,9 @@ means:
 
 When a [BUILD-PLAN](docs/BUILD-PLAN.md) step is built:
 
-1. Make sure all the step's changes are visible as a diff, either as the step branch against `main`
-   or as uncommitted changes.
+1. The step's changes are uncommitted changes in the working tree, because the PO commits (Q-03).
+   Review them as the diff against `HEAD`. Untracked files are part of the step, so make sure they are
+   included.
 2. Run `/code-review` on those changes.
    - Use the default or `high` effort level.
    - Use `max` or `ultra` only if the PO explicitly asks for it.
@@ -74,7 +75,11 @@ When a [BUILD-PLAN](docs/BUILD-PLAN.md) step is built:
 ### Rule 3 — Docs in lockstep with the code
 
 Update the documentation **in the same change** as the code it describes, never "later". Use the
-[lockstep table](#documentation-lockstep) below. Before you mark a step done, `grep` the docs for names
+[lockstep table](#documentation-lockstep) below. **The spec changes with the code** (Q-15). When the
+implementation forces a change to something the spec describes, update the affected spec sections in
+the same change. If the change is a significant architectural decision, also write an ADR and link it
+from the spec. Changes to scope, non-goals or requirements are not "forced by the code": they need PO
+approval first (rule 4). Before you mark a step done, `grep` the docs for names
 you changed (endpoints, tables, settings, make targets) and fix any stale references. Prefer generated
 docs, such as OpenAPI and the TypeScript client, over hand-written duplicates, and don't copy the spec
 into other docs. Link to it instead.
@@ -118,7 +123,7 @@ Every diagram in docs, ADRs, runbooks, model cards and PR descriptions is writte
 flowchart TD
     A[Pick next step in BUILD-PLAN] --> B{Blocking Q in OPEN-QUESTIONS?}
     B -->|Yes| C[Ask PO, record answer] --> B
-    B -->|No| D[Set status In progress, branch per Q-03]
+    B -->|No| D[Set status In progress]
     D --> E[Write failing tests: unit, integration, acceptance A-IDs]
     E --> F[Implement smallest change to pass]
     F --> G[make check green]
@@ -126,13 +131,27 @@ flowchart TD
     H --> I["/code-review (+ /security-review if flagged)"]
     I --> J{Valid findings?}
     J -->|Yes| K[Fix + regression test] --> G
-    J -->|No| L[Completion log, status Done, report to PO]
+    J -->|No| L[Completion log, status Done]
+    L --> M[Report to PO with suggested commit message]
+    M --> N[PO commits, pushes, merges]
 ```
 
-Commit and push behaviour follows the PO's answer to
-[Q-03](docs/OPEN-QUESTIONS.md#q-03--commit-and-branch-policy-for-claude). Until Q-03 is answered,
-don't commit unless asked. At the end of each step, give the PO a short report: what was built, the
-review findings and fixes, the docs updated, and any open questions.
+**Git policy ([Q-03](docs/OPEN-QUESTIONS.md#q-03--commit-and-branch-policy-for-claude)):**
+
+- The PO commits, pushes and merges.
+- Claude never runs `git commit`, `git push`, merges, rebases, or branch creation and switching.
+  Read-only commands such as `status`, `diff` and `log` are fine.
+- Leave the step's work uncommitted.
+- Don't start the next step until the PO has committed the previous one. That keeps each step's
+  review diff clean.
+
+At the end of each step, give the PO a short report:
+
+- what was built;
+- the review findings and fixes;
+- the docs updated;
+- any open questions;
+- a suggested commit message (conventional style, e.g. `feat(evidence): S05 ingestion framework`).
 
 ---
 
@@ -181,7 +200,7 @@ These come from the spec. Breaking one of them is a defect, however convenient i
 
 ## Architecture (see [ADR-0001](docs/adr/0001-modular-monolith.md), [ADR-0002](docs/adr/0002-repository-layout-and-toolchain.md))
 
-- **Modular monolith.** Python code lives in `src/foresight_engine/` (layout pending Q-02). The web app
+- **Modular monolith.** Python code lives in `src/foresight_engine/` (ADR-0002, accepted). The web app
   is `apps/web` (Next.js). Domain packs live in `domain_packs/`.
 - **Dependency direction**, enforced by `import-linter`:
   - `core` imports no other project module.
@@ -254,7 +273,8 @@ the `Makefile`.
 | A job type, pipeline stage, or operating procedure | The relevant runbook in `docs/runbooks/` |
 | A source adapter or domain pack | The domain pack's README; `docs/runbooks/adding-a-source.md` |
 | A baseline, aggregation policy, prompt, detector or metric version | The relevant model card in `docs/model-cards/` |
-| An architecture or technology choice, or a deviation from the spec | A new ADR and the ADR index; the spec note per Q-15 |
+| Anything the spec describes (behaviour, schema, API, layout, jobs, config) | The affected sections of the [spec](docs/strategic-foresight-system-spec.md) itself (Q-15) |
+| An architecture or technology choice | A new ADR and the ADR index; link the ADR from the affected spec section |
 | A domain term (new or renamed) | [GLOSSARY.md](docs/GLOSSARY.md) |
 | An acceptance test (added or passing) | The traceability table in [TESTING-STRATEGY.md](docs/TESTING-STRATEGY.md) |
 | Step status | [BUILD-PLAN.md](docs/BUILD-PLAN.md): the progress table and completion log |

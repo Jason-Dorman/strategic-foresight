@@ -1,9 +1,11 @@
 # Architecture Decision Records
 
 An ADR records a significant technical decision: its context, the decision itself, and the
-consequences. The [system spec](../strategic-foresight-system-spec.md) is the target design. ADRs
-record the decisions the spec leaves open, plus any refinement of or deviation from it. How deviations
-feed back into the spec is set by [OPEN-QUESTIONS Q-15](../OPEN-QUESTIONS.md#q-15--spec-amendment-policy).
+consequences. The [system spec](../strategic-foresight-system-spec.md) describes the system as built.
+Following [Q-15](../OPEN-QUESTIONS.md#q-15--spec-amendment-policy), the spec changes with the code.
+ADRs record *why* a significant decision was made: one the spec left open, or one that changed what
+the spec said. When an ADR changes the design, the affected spec section is updated in the same change
+and links to the ADR.
 
 ## When to write one
 
@@ -27,7 +29,7 @@ feed back into the spec is set by [OPEN-QUESTIONS Q-15](../OPEN-QUESTIONS.md#q-1
 | ADR | Title | Status |
 |---|---|---|
 | [0001](0001-modular-monolith.md) | Modular monolith with enforced dependency direction | Accepted (spec §4, §16) |
-| [0002](0002-repository-layout-and-toolchain.md) | Repository layout and toolchain | Proposed (Q-02) |
+| [0002](0002-repository-layout-and-toolchain.md) | Repository layout and toolchain | Accepted (Q-02) |
 | [0003](0003-postgres-job-queue.md) | PostgreSQL-backed durable job queue | Accepted (spec §4.2, §12) |
 | [0004](0004-integration-tests-on-real-postgres.md) | Integration tests run on real PostgreSQL | Proposed |
 

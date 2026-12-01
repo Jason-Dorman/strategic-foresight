@@ -1,6 +1,6 @@
 # ADR-0002 — Repository layout and toolchain
 
-- **Status:** Proposed. Awaiting PO approval in [Q-02](../OPEN-QUESTIONS.md#q-02--toolchain-versions-and-repository-layout).
+- **Status:** Accepted (2026-11-30). The PO approved it in [Q-02](../OPEN-QUESTIONS.md#q-02--toolchain-versions-and-repository-layout).
 - **Deciders:** PO, Claude
 - **Spec references:** §4.2, §16
 - **Related questions:** Q-01, Q-02
@@ -20,7 +20,7 @@ ideal.
 The workstation already has: Python 3.12.3, uv 0.12, Docker 29 with Compose v5, Node 22.20, pnpm 11,
 GNU Make 4.3, the psql 16 client and gh.
 
-## Decision (proposed)
+## Decision
 
 ### Layout
 
@@ -78,14 +78,14 @@ dependency versions after compatibility tests").
 | Web | Node 24 LTS, pnpm, Next.js (App Router), TypeScript strict, ESLint, Vitest with Testing Library, and Playwright from S21 |
 | API client | TypeScript client generated from the committed OpenAPI schema (e.g. `openapi-typescript`), so the web app can't drift from the API |
 | Secret scanning | `gitleaks` in pre-commit and CI |
-| CI | GitHub Actions, if Q-01 confirms GitHub |
+| CI | GitHub Actions (repository `Jason-Dorman/strategic-foresight`, Q-01) |
 
 ## Consequences
 
 - One `pyproject.toml` and one lockfile. Module boundaries are enforced by `import-linter`, not by
   packaging.
-- The layout differs from spec §16, so the spec gets an "See ADR-0002" note once this ADR is accepted
-  (Q-15).
+- The layout differs from the original spec §16. Under Q-15 the spec changes with the code, so S00
+  rewrites spec §16 to show this layout, and links to this ADR, in the same change that creates it.
 - Generating the API client turns API drift into a compile error in the web app.
 
 ## Alternatives considered

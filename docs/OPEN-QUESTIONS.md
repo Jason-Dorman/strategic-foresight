@@ -17,9 +17,9 @@ How it works:
 
 | ID | Question | Blocks | Status |
 |---|---|---|---|
-| Q-01 | Version control and remote hosting | S00 | Open |
-| Q-02 | Toolchain, versions and repository layout | S00 | Open |
-| Q-03 | Commit and branch policy for Claude | S00 | Open |
+| Q-01 | Version control and remote hosting | S00 | Answered |
+| Q-02 | Toolchain, versions and repository layout | S00 | Answered |
+| Q-03 | Commit and branch policy for Claude | S00 | Answered |
 | Q-04 | LLM provider and model | S15 | Open |
 | Q-05 | LLM spend caps | S15 | Open |
 | Q-06 | Operator authentication approach | S07 | Open |
@@ -31,7 +31,7 @@ How it works:
 | Q-12 | Claim extraction in P1: curated-only or LLM-assisted | S12 / S16 | Open |
 | Q-13 | Initial live question set (≥ 10) | S23 | Open |
 | Q-14 | Resolution reviewer | S18, S23 | Open |
-| Q-15 | Spec amendment policy | Process (from S00) | Open |
+| Q-15 | Spec amendment policy | Process (from S00) | Answered |
 
 ---
 
@@ -47,7 +47,9 @@ version control is needed from S00.
 - **Need from PO:**
   - Confirm the proposal, or name another host.
   - The repository name. The spec calls it `foresight-engine`; the folder is `strategic-foresight`.
-- **Answer:** —
+- **Answer (2026-11-30):** The PO initialized the repository and pushed it to GitHub as
+  `Jason-Dorman/strategic-foresight`, with `main` as the default branch. CI uses GitHub Actions. S00 no
+  longer needs to run `git init`.
 
 ## Q-02 — Toolchain, versions and repository layout
 
@@ -64,7 +66,9 @@ See [ADR-0002](adr/0002-repository-layout-and-toolchain.md).
     `apps/web` stays as the spec has it.
 - **Need from PO:** Approve the proposal, or name changes. The layout deviates from spec §16, so it
   needs explicit approval.
-- **Answer:** —
+- **Answer (2026-11-30):** Approved as proposed, both the toolchain and the layout.
+  [ADR-0002](adr/0002-repository-layout-and-toolchain.md) is Accepted. Spec §16 is updated to the
+  `src/foresight_engine/` layout in S00, in the same change that creates that layout (Q-15).
 
 ## Q-03 — Commit and branch policy for Claude
 
@@ -79,7 +83,13 @@ The engineering principles say "commit frequently". Claude's default is to commi
   - Standing permission for Claude to commit at checkpoints within a step.
   - Who merges.
   - Whether Claude may push.
-- **Answer:** —
+- **Answer (2026-11-30):** The PO commits, pushes and merges. Claude:
+  - never runs `git commit`, `git push`, merges, or branch creation and switching;
+  - leaves each step's work as uncommitted changes in the working tree;
+  - reviews the uncommitted diff against `HEAD` (rule 2);
+  - at the end of a step, tells the PO the step is ready and gives a suggested commit message.
+
+  Read-only git commands, such as `status`, `diff` and `log`, are fine.
 
 ## Q-04 — LLM provider and model
 
@@ -199,4 +209,10 @@ Rule 3 requires docs to stay in lockstep with the code. The spec is the target d
     top of the spec is bumped.
   - A change to scope or a non-goal always needs explicit PO approval.
 - **Need from PO:** Approve, or say that the spec stays frozen and ADRs alone record deviations.
-- **Answer:** —
+- **Answer (2026-11-30):** **The spec changes with the code.** When implementation forces a change to
+  what the spec describes, update the affected spec sections in the same change as the code, so the
+  spec always matches what is built.
+  - Significant architectural decisions still get an ADR (see the ADR README). The spec section then
+    links to it.
+  - Changes to scope, non-goals or requirements still need PO approval first (rule 4). Code may only
+    "force" a spec change inside the scope the PO has already agreed.
