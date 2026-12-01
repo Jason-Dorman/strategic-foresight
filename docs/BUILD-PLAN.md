@@ -24,7 +24,7 @@ Status values: `Not started` · `In progress` · `In review` (code review runnin
 
 | Step | Title | Spec IDs | Status |
 |---|---|---|---|
-| S00 | Repository bootstrap and quality gates | FND-01 (part) | Not started |
+| S00 | Repository bootstrap and quality gates | FND-01 (part) | Done |
 | S01 | Core contracts: time, clock, IDs, config, errors, logging | FND-01 (part) | Not started |
 | S02 | Local runtime skeleton (DB, API health, worker, web) | FND-01 | Not started |
 | S03 | Schema foundation and integration-test harness | FND-02 | Not started |
@@ -149,7 +149,7 @@ and the project rules in [CLAUDE.md](../CLAUDE.md).
     - Layout per [ADR-0002](adr/0002-repository-layout-and-toolchain.md)
   - Python quality tools:
     - `ruff` for format and lint, with mccabe `max-complexity = 10`
-    - `mypy --strict` with the pydantic plugin
+    - `mypy --strict` (the pydantic plugin moved to S01, the step that adds pydantic)
     - `pytest`, with `hypothesis` available
     - `import-linter` contracts that encode the dependency direction in [ADR-0001](adr/0001-modular-monolith.md)
   - `Makefile` with these targets: `check`, `fmt`, `lint`, `typecheck`, `test`, `test-unit` and
@@ -173,7 +173,8 @@ and the project rules in [CLAUDE.md](../CLAUDE.md).
   "core contracts → no infrastructure dependencies").
 - **Depends on:** S00.
 - **Scope:** `core` module:
-  - `Clock` port with system and fixed or fake implementations.
+  - `Clock` port with system and fixed or fake implementations, plus a monotonic timer port. The
+    system implementations are the only modules with a ruff `TID251` per-file-ignore.
   - `RandomSource` port, seeded.
   - UUID generation behind a port.
   - UTC-only datetime value type, which rejects naive datetimes.
@@ -182,6 +183,9 @@ and the project rules in [CLAUDE.md](../CLAUDE.md).
   - Typed settings via `pydantic-settings`, including the global kill switch (spec §15).
   - Domain error taxonomy that maps to spec §11 error codes.
   - Structured JSON logging that redacts secrets.
+  - Add `pydantic` and `pydantic-settings` as runtime dependencies, and enable the mypy pydantic
+    plugin. This was moved here from S00, because mypy can't load the plugin before pydantic is
+    installed.
 - **Out of scope:** Persistence and HTTP.
 - **Acceptance:**
   - Unit tests cover timezone boundaries, including DST transitions in `America/New_York`.
@@ -710,4 +714,67 @@ Add one entry per completed step, newest first.
 - Assumptions / limitations / follow-ups: <list, with OPEN-QUESTIONS ids if any>
 ```
 
-_No steps completed yet._
+### S00 — Repository bootstrap and quality gates — 2026-11-30
+
+- **Suggested commit message:** `build: S00 repository bootstrap and quality gates`. The PO commits.
+- **Spec sections updated:** §16 (repository layout, toolchain, commands, dependency rules).
+- **Acceptance:** all four criteria are met, plus a clean-clone run.
+  - `make check` passes on a simulated clean clone: 75 tests, 5 import contracts.
+  - Bad imports are rejected: `tests/tooling/test_import_contracts.py` has 13 violation cases and
+    10 permitted-import controls.
+  - Complexity > 10 fails lint, and complexity = 10 passes (`test_lint_rules.py`).
+  - A fake secret fails the pre-commit gitleaks hook. This was a manual drill in a throwaway repo:
+    pre-commit exited 1 with `Detect hardcoded secrets...Failed`, and a clean file passed. The test
+    secret was generated in the sandbox and never written to the project.
+  - Spec acceptance tests A01–A24: none apply to S00.
+- **Code review, round 1 (`/code-review high`):** 10 findings; 10 fixed, each with a regression
+  test where testable.
+  1. A domain module importing its own module's adapters was not detected. Fixed with the custom
+     `adapter_isolation` contract.
+  2. An adapters package `__init__` that used infrastructure was wrongly flagged.
+  3. The CI gitleaks job did not scan full history on push or PR. Added a weekly schedule and
+     manual dispatch, and corrected the docs.
+  4. The rule that core may use only the standard library and pydantic was not enforced. Fixed with
+     the custom `external_allowlist` contract.
+  5. The determinism bans could be bypassed (`time_ns`, `monotonic`, `uuid1`, `secrets`, …).
+  6. Nested adapters packages were not detected.
+  7. The mypy pydantic plugin is deferred to S01, because mypy can't load the plugin before pydantic
+     is installed. Recorded in the S01 scope and in ADR-0002.
+  8. A sentence in the README was duplicated.
+  9. The `make help` row was missing from CLAUDE.md.
+  10. CI could cancel runs on `main`.
+- **Code review, round 2 (fixes only):** 8 findings; 8 fixed.
+  1. More standard-library clock and random APIs were added to the bans (`gmtime`, `strftime`,
+     `clock_gettime`, `os.getrandom`, `uuid6`, `uuid7`, `uuid8`, …).
+  2. `numpy.random` and `pandas.Timestamp.now`, `today` and `utcnow` are now banned.
+  3. An undeclared top-level module could bypass the contracts. The layers contract is now
+     exhaustive, and a root-package allow-list was added.
+  4. CI concurrency could drop *pending* main-branch or scheduled runs. Non-PR runs now get a
+     unique group.
+  5. The standard library's network, process and database modules are now banned outside adapters.
+  6. Missing regression tests were added.
+  7. A pre-commit comment was stale.
+  8. The Makefile and CLAUDE.md typecheck descriptions were stale.
+
+  Accepted limitation: a ban by name can't catch value-based calls such as `pd.Timestamp("now")`.
+  CLAUDE.md now says code review must catch those. No third review round was needed: the round-2
+  fixes were small configuration changes, all covered by tests.
+- **Security review:** n/a. CI uses least-privilege `permissions`, actions are pinned by SHA, and
+  checkout runs with `persist-credentials: false`.
+- **Docs updated:**
+  - README
+  - CLAUDE.md (Commands, quality-gate notes)
+  - spec §16
+  - ADR-0001 (strict and exhaustive layers, allow-lists, adapter isolation)
+  - ADR-0002 (`tools/`, pydantic plugin timing)
+  - TESTING-STRATEGY (tooling layer, CI secret-scan scope)
+  - this plan (S00 and S01 scope)
+- **New dev dependencies:** ruff, mypy, pytest, hypothesis, import-linter and pre-commit, all approved
+  in ADR-0002. No runtime dependencies.
+- **Assumptions, limitations and follow-ups:**
+  - `tools/import_contracts.py` holds the two custom contracts that import-linter's built-in types
+    can't express. `lint-imports` must run from the repository root.
+  - The pre-commit `trailing-whitespace` hook removed single spaces from 49 blank lines in
+    ENGINEERING-PRINCIPLES.md. Nothing renders differently, and it can be reverted if the PO prefers.
+  - The PO should run `make setup` once to install the git hooks.
+  - CI hasn't run yet. It runs on the first push of this step.

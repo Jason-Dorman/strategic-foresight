@@ -47,7 +47,8 @@ strategic-foresight/
       cli/                    # make ingest / daily / evaluate / seed-demo
   apps/web/                   # Next.js research dashboard
   domain_packs/{macro_us,financial_infrastructure,emerging_technology}/
-  tests/{unit,integration,acceptance,replay,fixtures}/
+  tests/{unit,integration,acceptance,replay,fixtures,tooling}/
+  tools/                      # dev tooling (custom import-linter contracts); not shipped
   infra/terraform/            # only when hosting is approved (Q-07)
   compose.yaml  pyproject.toml  uv.lock  Makefile  .env.example  .github/workflows/
 ```
@@ -69,9 +70,9 @@ dependency versions after compatibility tests").
 | Python | 3.13, managed by `uv`, pinned in `.python-version`. 3.14 is acceptable if every dependency ships wheels for it. |
 | Packaging and environments | `uv` with `uv.lock` |
 | Format and lint | `ruff`, with mccabe `max-complexity = 10` |
-| Types | `mypy --strict` with the pydantic plugin |
+| Types | `mypy --strict`. The pydantic plugin is enabled in S01, the step that adds pydantic, because mypy can't load the plugin before the package is installed. |
 | Tests | `pytest`, `hypothesis`, and `testcontainers` per ADR-0004 |
-| Layering | `import-linter` (ADR-0001) |
+| Layering | `import-linter` (ADR-0001), with custom contracts in `tools/import_contracts.py` |
 | Backend | FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2.x, Alembic, psycopg 3, httpx |
 | Analysis | NumPy, pandas, SciPy, statsmodels, each added only when a step needs it |
 | Database | PostgreSQL 17 (Docker image) |

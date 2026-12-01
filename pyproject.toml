@@ -1,0 +1,223 @@
+[project]
+name = "foresight-engine"
+version = "0.1.0"
+description = "Private research platform for point-in-time evidence, auditable probabilistic forecasts and honest evaluation."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.12.17,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+# Single source of truth for the uv version, locally and in CI (setup-uv reads it).
+required-version = ">=0.12.17,<0.13"
+
+[tool.uv.build-backend]
+module-name = "foresight_engine"
+
+# ---------------------------------------------------------------------------
+# Ruff: formatting and linting (ADR-0002)
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests", "tools"]
+# Python only: ruff can also format code blocks in Markdown, but docs snippets are illustrative.
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "C90",      # mccabe complexity (ENGINEERING-PRINCIPLES: <= 10)
+    "N",        # naming
+    "SIM",      # simplify
+    "RUF",      # ruff-specific
+    "DTZ",      # no naive datetimes (CLAUDE.md invariant 1)
+    "TID",      # banned APIs (determinism, below)
+    "T20",      # no print
+    "PT",       # pytest style
+    "S",        # bandit security
+    "PL",       # pylint (incl. too-many-arguments: "lots of parameters" smell)
+    "ARG",      # unused arguments
+    "RET",      # return hygiene
+    "PIE",      # misc
+    "PTH",      # pathlib
+    "ERA",      # commented-out code
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+# Determinism (docs/TESTING-STRATEGY.md): time, randomness and IDs come from injected ports in
+# foresight_engine.core. The concrete implementations of those ports are the only places allowed
+# to call these APIs, via per-file-ignores added alongside them. Code review catches what a
+# name-based ban cannot (e.g. pd.Timestamp("now"), scipy .rvs() without random_state).
+# Direct network/process/database access is banned too: it belongs in adapters (ADR-0001).
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"datetime.datetime.now".msg = "Inject a core Clock instead of reading the system clock."
+"datetime.datetime.utcnow".msg = "Inject a core Clock; utcnow() is naive and deprecated."
+"datetime.datetime.today".msg = "Inject a core Clock instead of reading the system clock."
+"datetime.date.today".msg = "Inject a core Clock instead of reading the system clock."
+"time.time".msg = "Inject a core Clock instead of reading the system clock."
+"time.time_ns".msg = "Inject a core Clock instead of reading the system clock."
+"time.monotonic".msg = "Inject a core monotonic timer port instead of reading the clock."
+"time.monotonic_ns".msg = "Inject a core monotonic timer port instead of reading the clock."
+"time.perf_counter".msg = "Inject a core monotonic timer port instead of reading the clock."
+"time.perf_counter_ns".msg = "Inject a core monotonic timer port instead of reading the clock."
+"time.gmtime".msg = "Reads the clock when called without a timestamp; use datetime with an injected Clock."
+"time.localtime".msg = "Reads the clock and local timezone; use datetime with an injected Clock."
+"time.ctime".msg = "Reads the clock when called without a timestamp; use datetime with an injected Clock."
+"time.asctime".msg = "Reads the clock when called without a struct; use datetime with an injected Clock."
+"time.strftime".msg = "Reads the clock when called without a struct; use datetime.strftime instead."
+"time.clock_gettime".msg = "Inject a core Clock or monotonic timer port instead of reading the clock."
+"time.clock_gettime_ns".msg = "Inject a core Clock or monotonic timer port instead of reading the clock."
+"time.process_time".msg = "Inject a core monotonic timer port instead of reading the clock."
+"time.process_time_ns".msg = "Inject a core monotonic timer port instead of reading the clock."
+"time.thread_time".msg = "Inject a core monotonic timer port instead of reading the clock."
+"time.thread_time_ns".msg = "Inject a core monotonic timer port instead of reading the clock."
+"pandas.Timestamp.now".msg = "Inject a core Clock instead of reading the system clock."
+"pandas.Timestamp.today".msg = "Inject a core Clock instead of reading the system clock."
+"pandas.Timestamp.utcnow".msg = "Inject a core Clock instead of reading the system clock."
+"random".msg = "Inject a seeded core RandomSource instead of the global random module."
+"numpy.random".msg = "Inject a seeded core RandomSource; only its implementation may build a numpy Generator."
+"secrets".msg = "Unseeded randomness: only security code (e.g. auth tokens) may use it, via per-file-ignores."
+"os.urandom".msg = "Unseeded randomness: inject a core RandomSource or ID generator instead."
+"os.getrandom".msg = "Unseeded randomness: inject a core RandomSource or ID generator instead."
+"uuid.uuid1".msg = "Inject a core ID generator; uuid1() reads the clock and host."
+"uuid.uuid4".msg = "Inject a core ID generator instead of calling uuid4() directly."
+"uuid.uuid6".msg = "Inject a core ID generator; uuid6() reads the clock."
+"uuid.uuid7".msg = "Inject a core ID generator; uuid7() reads the clock and random state."
+"uuid.uuid8".msg = "Inject a core ID generator; uuid8() is random when arguments are omitted."
+"urllib.request".msg = "Network access belongs in an adapter using the hardened HTTP client (ADR-0001)."
+"http.client".msg = "Network access belongs in an adapter using the hardened HTTP client (ADR-0001)."
+"http.server".msg = "Serving HTTP belongs in entrypoints (FastAPI)."
+"socket".msg = "Network access belongs in an adapter using the hardened HTTP client (ADR-0001)."
+"ssl".msg = "TLS configuration belongs in the HTTP client adapter (per-file-ignore there)."
+"ftplib".msg = "Network access belongs in an adapter (ADR-0001)."
+"smtplib".msg = "No outbound messaging: the system takes no external action (spec 1.1)."
+"subprocess".msg = "No process execution in application code; dev tooling uses per-file-ignores."
+"sqlite3".msg = "Database access goes through persistence (PostgreSQL, ADR-0004)."
+"ctypes".msg = "No foreign-function calls in application code."
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",     # assert is how pytest works
+    "PLR2004",  # literal values are expected in tests
+]
+"tests/tooling/**" = [
+    "S603",     # tooling tests run the project's own dev tools with fixed arguments
+    "TID251",   # ...which needs subprocess; these tests never read the clock or use randomness
+]
+
+# ---------------------------------------------------------------------------
+# Mypy: strict typing on all code. The pydantic plugin is enabled in S01, the step that adds
+# pydantic (mypy cannot load the plugin before the package is installed).
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.13"
+strict = true
+warn_unreachable = true
+files = ["src", "tests", "tools"]
+
+# ---------------------------------------------------------------------------
+# Pytest (docs/TESTING-STRATEGY.md)
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true
+filterwarnings = ["error"]
+markers = [
+    "integration: requires a real PostgreSQL instance (ADR-0004)",
+    "tooling: verifies the repository's quality gates by running the dev tools on synthetic inputs",
+]
+
+# ---------------------------------------------------------------------------
+# Import-linter: dependency direction from docs/adr/0001-modular-monolith.md
+# ---------------------------------------------------------------------------
+[tool.importlinter]
+root_packages = ["foresight_engine"]
+include_external_packages = true
+# Custom contracts for rules the built-in types cannot express (tools/import_contracts.py).
+contract_types = [
+    "adapter_isolation: tools.import_contracts.AdapterIsolationContract",
+    "external_allowlist: tools.import_contracts.ExternalPackageAllowlistContract",
+]
+
+# ADR-0001 rule 1: a strict layer order. A module may import only modules in layers below it;
+# nothing imports entrypoints; domain code never imports persistence; core imports no other
+# project module. Exhaustive: every subpackage of foresight_engine must be placed here, so new
+# modules (e.g. P2 foresight, P3 simulation) cannot bypass the rules by being left unlisted.
+[[tool.importlinter.contracts]]
+name = "Layered dependency direction (ADR-0001 rule 1)"
+type = "layers"
+containers = ["foresight_engine"]
+exhaustive = true
+layers = [
+    "entrypoints",
+    "persistence",
+    "reporting",
+    "evaluation",
+    "forecasting",
+    "signals",
+    "evidence",
+    "core",
+]
+
+# ADR-0001 rule 2: the root package's own __init__ imports only the standard library
+# (its descendants are covered by the contracts for each layer).
+[[tool.importlinter.contracts]]
+name = "Root package imports only the standard library (ADR-0001 rule 2)"
+type = "external_allowlist"
+source_modules = ["foresight_engine"]
+include_descendants = false
+allowed_external_packages = []
+
+# ADR-0001 rule 2: core may use only the standard library and pydantic.
+[[tool.importlinter.contracts]]
+name = "Core uses only the standard library and pydantic (ADR-0001 rule 2)"
+type = "external_allowlist"
+source_modules = ["foresight_engine.core"]
+allowed_external_packages = ["pydantic", "pydantic_settings"]
+
+# ADR-0001 rule 2: domain code may use only the standard library, pydantic and the approved
+# analysis libraries (ADR-0002). Infrastructure libraries belong in *.adapters subpackages,
+# which are exempt. Adding a package here is a reviewed dependency decision.
+[[tool.importlinter.contracts]]
+name = "Domain code uses only approved external packages (ADR-0001 rule 2)"
+type = "external_allowlist"
+source_modules = [
+    "foresight_engine.evidence",
+    "foresight_engine.signals",
+    "foresight_engine.forecasting",
+    "foresight_engine.evaluation",
+    "foresight_engine.reporting",
+]
+allowed_external_packages = ["pydantic", "numpy", "pandas", "scipy", "statsmodels"]
+exempt_segments = ["adapters"]
+
+# ADR-0001 rule 3: only entrypoints (and other adapters) import an adapters package,
+# at any depth, including from the adapter's own domain module.
+[[tool.importlinter.contracts]]
+name = "Adapters are imported only by entrypoints (ADR-0001 rule 3)"
+type = "adapter_isolation"
+allowed_importers = ["foresight_engine.entrypoints"]
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170.27",
+    "import-linter>=2.17",
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]

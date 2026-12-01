@@ -1,0 +1,46 @@
+# --- Secrets: never commit (CLAUDE.md invariant 11). Templates stay tracked. ---
+.env
+.env.*
+!.env.example
+
+# --- Runtime data: snapshots, local object storage, backups, logs ---
+var/
+*.log
+
+# --- Python ---
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.import_linter_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- Web (apps/web) ---
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+.turbo/
+playwright-report/
+test-results/
+
+# --- Infrastructure ---
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# --- Editors and OS ---
+.DS_Store
+*.swp
+.idea/
+
+# --- Claude Code local settings ---
+.claude/settings.local.json

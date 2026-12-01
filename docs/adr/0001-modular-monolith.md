@@ -20,61 +20,79 @@ is checked automatically.
 
 ## Decision
 
-One deployable Python codebase is split into modules with a strict layering. Two levels of contract
-enforce the layering:
-
-- **Coarse contracts** (`layers`, `forbidden`): run with `import-linter` in `make check`.
-- **Fine contracts** (the "may import" list for each domain module): added to the `import-linter`
-  config as each module is created. A new edge in the domain graph needs an update to this ADR.
+One deployable Python codebase is split into modules with a **strict layer order**. A module may
+import only modules in layers below it, so there are no upward imports and no cycles.
 
 ```mermaid
 flowchart TD
-    subgraph Entrypoints[entrypoints: compose the system]
-        API[api]
-        WRK[worker]
-        CLI[cli]
-    end
-    subgraph Infra[infrastructure implementations]
-        PER[persistence]
-        ADP["*.adapters (source adapters, LLM providers, HTTP, snapshot store)"]
-    end
-    subgraph Domain[domain services]
-        EVI[evidence]
-        SIG[signals]
-        FOR[forecasting]
-        EVA[evaluation]
-        REP[reporting]
-        FOS["foresight (P2)"]
-        SIM["simulation (P3)"]
-    end
-    CORE[core: types, ports, clock, config, errors]
-
-    Entrypoints --> Infra
-    Entrypoints --> Domain
-    Infra --> Domain
-    Infra --> CORE
-    Domain --> CORE
-    SIG --> EVI
-    FOR --> EVI
-    FOR --> SIG
-    EVA --> FOR
-    REP --> EVI & SIG & FOR & EVA
-    FOS --> EVI & SIG & FOR
-    SIM --> FOS
+    E["entrypoints (api, worker, cli): compose the system"]
+    P["persistence: implements repository ports"]
+    R[reporting]
+    V[evaluation]
+    F[forecasting]
+    S[signals]
+    EV[evidence]
+    C["core: types, ports, clock, config, errors"]
+    A["*.adapters subpackages: source adapters, LLM providers, HTTP, snapshot store"]
+    E --> P --> R --> V --> F --> S --> EV --> C
+    E -->|wires in| A
+    A -.->|implements ports of| EV
+    A -.->|implements ports of| F
 ```
 
-These are the rules that `import-linter` enforces:
+The arrows show the allowed import direction: each layer may import any layer beneath it.
+`foresight` (P2) and `simulation` (P3) are placed in the order when they are created, and this ADR is
+updated in the same change.
 
-1. `core` imports only the standard library and `pydantic`. It never imports any other project module.
-2. Domain modules never import `persistence`, any `adapters` subpackage, `entrypoints`, or
-   infrastructure libraries: `sqlalchemy`, `httpx`, `fastapi`, provider SDKs and `boto3`. They depend
-   on ports, defined as `Protocol` classes, that live in `core` or in the owning domain module.
-3. Only the domain-to-domain edges shown in the diagram are allowed. Cycles are forbidden.
-4. `persistence` and the `*.adapters` subpackages implement ports. They never import `entrypoints`.
-5. Nothing imports `entrypoints`. Entrypoints are the only place where concrete implementations are
-   wired together, by constructor injection. There is no service locator and no global mutable state.
-6. Domain packs (`domain_packs/`) are configuration and data, loaded through a port. Core code doesn't
-   branch on a domain-pack name.
+The configuration lives in `[tool.importlinter]` in `pyproject.toml`. `make check` runs it, and
+`tests/tooling/test_import_contracts.py` proves that each rule rejects a violation. These are the
+rules:
+
+1. **Layers contract**, which is exhaustive:
+   - `entrypoints` > `persistence` > `reporting` > `evaluation` > `forecasting` > `signals` >
+     `evidence` > `core`.
+   - Every subpackage of `foresight_engine` must appear in the order. An unlisted module would
+     otherwise escape every rule, so `make check` fails until it is placed.
+   - Nothing imports `entrypoints`.
+   - Domain modules never import `persistence`.
+   - `core` imports no other project module.
+2. **External-package allow-lists** (custom contract `external_allowlist`):
+   - `core` may import only the standard library, `pydantic` and `pydantic_settings`. The settings
+     module lives in core (S01).
+   - Domain modules may import only the standard library, `pydantic` and the analysis libraries
+     approved in ADR-0002 (`numpy`, `pandas`, `scipy`, `statsmodels`).
+   - The root package's own `__init__` may import only the standard library.
+   - Infrastructure libraries (`sqlalchemy`, `httpx`, `fastapi`, provider SDKs, `boto3`, …) are used
+     only in `*.adapters` subpackages, which are exempt, and in `persistence` and `entrypoints`.
+   - The standard-library equivalents (`urllib.request`, `http.client`, `socket`, `ssl`,
+     `subprocess`, `sqlite3`, `ctypes`, …) are banned everywhere by ruff `TID251`. They get a
+     per-file exception only where an adapter genuinely needs one.
+   - Domain code depends on ports instead, defined as `Protocol` classes in `core` or in the owning
+     domain module.
+
+   An allow-list, rather than a deny-list, makes every new dependency in domain code a visible,
+   reviewed change to `pyproject.toml`.
+3. **Adapters contract** (custom contract `adapter_isolation`):
+   - Only `entrypoints` may import an adapters package. That excludes `persistence` and domain code,
+     *including the adapter's own domain module*.
+   - Other adapters packages may also import one.
+   - An adapters package is any module path segment named `adapters`, at any depth. For example
+     `evidence.adapters` and `evidence.sources.adapters` both count.
+
+The built-in import-linter contract types can't express rules 2 and 3. A forbidden contract misses
+imports from a package into its own sub-package, and it has no allow-list for external packages.
+These two rules are therefore implemented as small custom contracts in `tools/import_contracts.py`.
+4. **Composition:** Entrypoints are the only place where concrete implementations are wired together,
+   by constructor injection. There is no service locator and no global mutable state.
+5. **Domain packs:** `domain_packs/` holds configuration and data, loaded through a port. Core code
+   doesn't branch on a domain-pack name.
+
+Rules 4 and 5 are checked in code review. Rules 1–3 are checked automatically.
+
+**Why a strict order rather than a hand-picked set of allowed module-to-module imports?** It enforces
+the same direction with one contract, and it rules out cycles by construction. One consequence is that
+a higher domain layer may import *any* lower one; evaluation may import evidence, for example. Use
+code review to keep those imports necessary and minimal.
 
 ## Consequences
 

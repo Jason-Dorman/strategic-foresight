@@ -809,51 +809,60 @@ Provider outages should degrade to deterministic baseline/brief functions when i
 
 ## 16. Repository and implementation conventions
 
+Layout and toolchain as decided in [ADR-0002](adr/0002-repository-layout-and-toolchain.md). Directories marked *(Sxx)* are created by that build step.
+
 ```text
-foresight-engine/
-  README.md
+strategic-foresight/
+  README.md  CLAUDE.md  ENGINEERING-PRINCIPLES.md
   docs/
-    system-spec.md
+    strategic-foresight-system-spec.md
+    BUILD-PLAN.md  OPEN-QUESTIONS.md  DATA-MODEL.md  TESTING-STRATEGY.md  GLOSSARY.md
     adr/
-    model-cards/
-    runbooks/
-  apps/
-    api/                         # FastAPI routers and dependency wiring
-    web/                         # Next.js research dashboard
-    worker/                      # Scheduler and job runner entrypoints
-  packages/
+    model-cards/                 # (S14+)
+    runbooks/                    # (S05+)
+    api/                         # Generated OpenAPI schema (S07)
+  src/foresight_engine/          # Single Python package; subpackages are module boundaries
     core/                        # Domain types, config, ports, clocks
-    evidence/                    # Adapters, validation, provenance, retrieval
+    evidence/                    # Validation, provenance, retrieval; adapters/ = source adapters
     signals/                     # Deterministic detector implementations
-    forecasting/                 # Questions, baselines, model gateway, revisions
+    forecasting/                 # Questions, baselines, model gateway port, revisions; adapters/ = LLM providers
     evaluation/                  # Resolution and scoring
-    foresight/                   # Graph and scenario logic (P2)
-    simulation/                  # Actor policies and experiments (P3)
     reporting/                   # Daily brief and exports
     persistence/                 # ORM, repositories, database migrations
-  domain_packs/
+    foresight/                   # Graph and scenario logic (P2)
+    simulation/                  # Actor policies and experiments (P3)
+    entrypoints/
+      api/                       # FastAPI routers and dependency wiring
+      worker/                    # Scheduler and job runner
+      cli/                       # Commands behind make targets
+  apps/web/                      # Next.js research dashboard (S02)
+  domain_packs/                  # (S06+)
     macro_us/
     financial_infrastructure/
     emerging_technology/
   tests/
     unit/
-    integration/
+    integration/                 # (S03)
+    acceptance/                  # (S04+)
+    replay/                      # (S04+)
     fixtures/
-    acceptance/
-    replay/
-  infra/
-    terraform/                   # Add only when hosting is required
-  compose.yaml
-  pyproject.toml
-  .env.example
+    tooling/                     # Proves the quality gates reject violations
+  tools/                         # Dev tooling, e.g. custom import-linter contracts (not shipped)
+  infra/terraform/               # Add only when hosting is required
+  compose.yaml                   # (S02)
+  pyproject.toml  uv.lock  .python-version  Makefile  .env.example  .pre-commit-config.yaml
   .github/workflows/
 ```
 
-Use a single Python workspace or package initially; directories are module boundaries, not a mandate for individually published packages. Dependency direction: core contracts → no infrastructure dependencies; domain services → core interfaces; persistence and adapters implement those interfaces; entrypoints compose the system. Inject a clock, RNG, repositories and external clients for deterministic tests. Use strict typing on domain boundaries, Pydantic for validation, migration checks, linting, formatting and CI. Avoid premature frameworks for agents; a bounded typed function pipeline is adequate.
+Toolchain: Python 3.13 managed by uv (lockfile `uv.lock`); ruff for formatting and linting with a cyclomatic-complexity limit of 10; strict mypy; pytest with hypothesis; import-linter contracts for the dependency direction; gitleaks secret scanning in pre-commit and CI; GitHub Actions running `make check`. Node 24 LTS, pnpm and Next.js for the web app; PostgreSQL 17.
+
+Use a single Python package; directories are module boundaries, not individually published packages. Dependency direction ([ADR-0001](adr/0001-modular-monolith.md), enforced by import-linter): core contracts → no infrastructure dependencies; domain services → core interfaces; persistence and adapters implement those interfaces; entrypoints compose the system. Inject a clock, RNG, ID generator, repositories and external clients for deterministic tests; ruff bans, by name, direct use of the system clock, monotonic timers, unseeded randomness (including `numpy.random`) and clock-based UUIDs outside their port implementations, and bans standard-library network, process and database modules outside adapters. Every subpackage must be placed in the import-layer order; core and domain modules may import only allow-listed external packages; infrastructure libraries live in adapters, persistence and entrypoints. Use strict typing on domain boundaries, Pydantic for validation, migration checks, linting, formatting and CI. Avoid premature frameworks for agents; a bounded typed function pipeline is adequate.
 
 Minimum commands to implement:
 
 ```bash
+make setup         # install the locked toolchain and pre-commit hooks
+make check         # every quality gate: format, lint, import contracts, types, tests (CI runs this)
 make dev           # start local database, API, worker and web
 make migrate       # apply migrations
 make seed-demo     # seed clearly marked synthetic fixtures only
@@ -863,7 +872,7 @@ make daily         # execute daily pipeline against configured sources
 make evaluate      # score eligible verified resolutions
 ```
 
-Command names are proposed deliverables, not commands that already exist. CI should run unit tests without network or paid calls; integration tests against an ephemeral PostgreSQL instance; replay fixtures with frozen evidence; optional explicitly enabled provider smoke tests. Pin dependencies and retain a lockfile. Never commit source data with restricted rights or live secrets.
+`setup`, `check` and `test` exist; each remaining command is added by its build step (see `docs/BUILD-PLAN.md` and the Commands table in `CLAUDE.md`). CI should run unit tests without network or paid calls; integration tests against an ephemeral PostgreSQL instance; replay fixtures with frozen evidence; optional explicitly enabled provider smoke tests. Pin dependencies and retain a lockfile. Never commit source data with restricted rights or live secrets.
 
 ## 17. Implementation backlog and release gates
 

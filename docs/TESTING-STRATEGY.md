@@ -28,6 +28,22 @@ flowchart BT
 | Replay | `make test` and CI | Never | Never | included in `make test` |
 | Web unit | `make check` and CI | Never | Never | `pnpm test` (wrapped by make) |
 | Provider smoke | Manual, opt-in through an environment flag | Yes | Possibly | `make smoke` (added in S06/S15) |
+| Tooling | `make test` and CI | Never | Never | included in `make test` |
+
+**Tooling tests** (`tests/tooling/`, marker `tooling`) check that the quality gates themselves work.
+Each test runs the real tool against synthetic input in a temporary directory, and asserts that a
+violation is rejected and a valid control input is accepted. The tools covered are:
+
+- `lint-imports`, for the ADR-0001 contracts, including the custom contracts in
+  `tools/import_contracts.py`;
+- `ruff`, for the complexity limit, the determinism bans and the UTC rule;
+- `git check-ignore`, for secrets and runtime data. It runs isolated from the developer's global git
+  config.
+
+When a gate is added or changed, add or update its tooling test in the same change. The secret scan
+(gitleaks) needs a staged git change and a built hook, so it's verified by a manual drill recorded in
+the build-plan completion log. In CI it scans the new commits on each push and PR, and the full
+history on the weekly schedule and on manual dispatch.
 
 ## Determinism rules
 

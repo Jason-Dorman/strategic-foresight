@@ -1,0 +1,48 @@
+# Pre-commit hooks. Install once with `make setup`.
+#
+# Third-party hook repos are pinned to commit SHAs (tags can be moved). Python tools run through
+# `uv run --locked`, so hook versions always match uv.lock and `make check`.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        args: ["--markdown-linebreak-ext=md"]
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+
+  # Secret scanning of staged changes (CLAUDE.md invariant 11). CI scans new commits on every
+  # push and PR, and the full history on its weekly schedule and on manual dispatch.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # frozen: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked ruff format
+        language: system
+        types: [python]
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --locked ruff check
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy (strict)
+        entry: uv run --locked mypy
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: import-linter
+        name: import-linter (ADR-0001)
+        entry: uv run --locked lint-imports
+        language: system
+        types: [python]
+        pass_filenames: false

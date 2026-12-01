@@ -214,22 +214,69 @@ These come from the spec. Breaking one of them is a defect, however convenient i
 
 ## Commands
 
-The targets below are **planned**. Each becomes real in the step shown. Keep this table in sync with
-the `Makefile`.
+Keep this table in sync with the `Makefile`. Running `make` with no arguments lists the targets that
+exist. Targets marked *planned* are added in the step shown. All Python tools run through
+`uv run --locked`, so their versions always match `uv.lock`.
 
 | Command | Purpose | Available from |
 |---|---|---|
-| `make check` | Format check, lint, typecheck, import contracts, all tests (Python and web) | S00 |
-| `make fmt` / `make lint` / `make typecheck` | Individual quality gates | S00 |
-| `make test` / `make test-unit` / `make test-integration` | Test suites | S00 / S03 |
-| `make dev` | Start the DB, API, worker and web app locally | S02 |
-| `make migrate` | Apply Alembic migrations | S03 |
-| `make ingest` | Sync configured sources | S06 (synchronous), S09 (enqueued) |
-| `make openapi` | Regenerate `docs/api/openapi.json` and the web client | S07 |
-| `make seed-demo` | Seed clearly marked synthetic fixtures | S11 |
-| `make evaluate` | Score eligible verified resolutions | S19 |
-| `make daily` | Run the daily pipeline | S20 |
-| `make smoke` | Opt-in live provider smoke tests (network, possibly paid) | S06 / S15 |
+| `make help` | List the targets that exist (the default target) | S00 ✅ |
+| `make setup` | `uv sync --locked`, then install the git pre-commit hooks | S00 ✅ |
+| `make check` | Every gate: format check, lint, import contracts, strict mypy, all tests. CI runs exactly this. Web gates are added at S02. | S00 ✅ |
+| `make fmt` | Apply ruff formatting and import sorting | S00 ✅ |
+| `make fmt-check` | Fail if any file needs formatting | S00 ✅ |
+| `make lint` | ruff (including complexity ≤ 10, determinism bans, UTC rule) and `lint-imports` (ADR-0001) | S00 ✅ |
+| `make typecheck` | `mypy --strict` over `src`, `tests` and `tools` | S00 ✅ |
+| `make test` | Whole pytest suite | S00 ✅ |
+| `make test-unit` | `tests/unit` only. Passes when the folder is empty. | S00 ✅ |
+| `make test-integration` | Tests marked `integration` (real PostgreSQL). Passes when none exist. | S00 ✅ (tests from S03) |
+| `make dev` | Start the DB, API, worker and web app locally | planned: S02 |
+| `make migrate` | Apply Alembic migrations | planned: S03 |
+| `make ingest` | Sync configured sources | planned: S06 (synchronous), S09 (enqueued) |
+| `make openapi` | Regenerate `docs/api/openapi.json` and the web client | planned: S07 |
+| `make seed-demo` | Seed clearly marked synthetic fixtures | planned: S11 |
+| `make evaluate` | Score eligible verified resolutions | planned: S19 |
+| `make daily` | Run the daily pipeline | planned: S20 |
+| `make smoke` | Opt-in live provider smoke tests (network, possibly paid) | planned: S06 / S15 |
+
+**Quality-gate notes**
+
+- **Banned calls:** ruff's `TID251` bans, by name, the APIs that read the clock or produce unseeded
+  randomness. The full list with reasons is `[tool.ruff.lint.flake8-tidy-imports.banned-api]` in
+  `pyproject.toml`. It covers:
+  - the clock functions in `datetime` and `time`, including monotonic timers;
+  - `random`, `secrets` and `os.urandom`/`getrandom`;
+  - `uuid1`, `uuid4`, `uuid6`, `uuid7` and `uuid8`;
+  - `numpy.random`;
+  - `pandas.Timestamp.now`, `today` and `utcnow`.
+
+  It also bans direct network, process and database modules: `urllib.request`, `http.client`,
+  `socket`, `ssl`, `subprocess`, `sqlite3`, `ctypes` and similar. Those belong in adapters,
+  persistence or entrypoints.
+
+  Inject the core ports instead. The one module that implements a port gets a `per-file-ignores`
+  entry for `TID251`. So do security code that genuinely needs `secrets` and the HTTP adapter's TLS
+  setup. Nothing else does.
+
+  A ban by name can't catch everything, for example `pd.Timestamp("now")` or `.rvs()` without a
+  `random_state`. Code review must catch those.
+- **Exhaustive layers:** every subpackage of `foresight_engine` must be placed in the layers
+  contract, or `make check` fails. A new module (e.g. `shared`, or P2's `foresight`) needs a
+  deliberate place in the order, recorded in ADR-0001.
+- **External packages:** import contracts allow-list them. The root package's `__init__` may import
+  only the standard library.
+  - `core` may import only the standard library, `pydantic` and `pydantic_settings`.
+  - Domain modules may import only the standard library, `pydantic` and the analysis libraries
+    (`numpy`, `pandas`, `scipy`, `statsmodels`).
+  - Infrastructure libraries belong in `*.adapters` subpackages, persistence or entrypoints.
+  - To let domain code use a new package, add it to the allow-list in `pyproject.toml`. That is a
+    dependency decision: record it in the completion log, and get an ADR and PO approval if the
+    package is heavyweight.
+- **Running lint-imports:** the custom contracts are in `tools/import_contracts.py`. `lint-imports`
+  must run from the repository root.
+- **Ruff and Markdown:** ruff skips `*.md`. Code snippets in the docs are illustrative.
+- **Tooling tests:** `tests/tooling/` proves each gate rejects what it should. When you add or change
+  a gate, add a tooling test for it.
 
 ## Conventions
 

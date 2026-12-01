@@ -4,9 +4,10 @@ A private research platform for a single operator. It detects emerging change, p
 probabilistic forecasts** on resolvable questions, scores them honestly against baselines, and in
 later phases explores causal hypotheses, scenarios and actor responses.
 
-> **Status: pre-implementation.** The spec, build plan and supporting docs exist. No code has been
-> written yet. Build step **S00** (repository bootstrap) is unblocked and ready to start. The PO
-> decisions for later steps are still open. See [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md).
+> **Status: foundation in progress.** Build step **S00** (repository bootstrap and quality gates) is
+> done. The Python workspace, the module skeleton, the quality gates, pre-commit hooks and CI are in
+> place. There is no application functionality yet. Next step: **S01** (core contracts). See
+> [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md).
 
 ## What it does
 
@@ -54,15 +55,16 @@ The system is a modular monolith: a FastAPI API, a Python worker with a PostgreS
 PostgreSQL, and a Next.js dashboard, all run locally with Docker Compose. See the
 [spec §4](docs/strategic-foresight-system-spec.md#4-system-architecture) and [ADR-0001](docs/adr/0001-modular-monolith.md).
 
-## Repository layout (planned; [ADR-0002](docs/adr/0002-repository-layout-and-toolchain.md))
+## Repository layout ([ADR-0002](docs/adr/0002-repository-layout-and-toolchain.md))
 
 ```text
 docs/                 spec, build plan, ADRs, runbooks, model cards, generated OpenAPI schema
 src/foresight_engine/ Python modules: core, evidence, signals, forecasting, evaluation, reporting,
-                      persistence, entrypoints/{api,worker,cli}
-apps/web/             Next.js research dashboard
-domain_packs/         topic configuration (macro_us, financial_infrastructure, emerging_technology)
-tests/                unit, integration, acceptance (A01–A24), replay, fixtures
+                      persistence, entrypoints/{api,worker,cli}   (skeleton exists; code from S01)
+tests/                tooling (exists); unit, integration, acceptance (A01–A24), replay, fixtures
+tools/                dev tooling, e.g. custom import-linter contracts (not shipped)
+apps/web/             Next.js research dashboard (S02)
+domain_packs/         topic configuration: macro_us, financial_infrastructure, emerging_technology (S06)
 ```
 
 ## Prerequisites
@@ -75,17 +77,36 @@ tests/                unit, integration, acceptance (A01–A24), replay, fixture
 
 ## Getting started
 
-_Available from build step S02._ The commands planned in spec §16 are:
+Available now:
 
 ```bash
-cp .env.example .env    # fill in local values; never commit .env
-make dev                # start database, API, worker and web
-make migrate            # apply migrations
-make seed-demo          # load clearly marked synthetic data
-make test               # deterministic test suite
-make ingest             # sync configured sources
-make daily              # run the daily pipeline
-make evaluate           # score verified resolutions
+make setup              # install the locked Python toolchain (uv) and the pre-commit hooks
+make check              # all quality gates: format, lint, import contracts, strict types, tests
+make help               # list available targets
+```
+
+`make setup` installs git hooks that run on every commit:
+
+- ruff;
+- strict mypy;
+- the import-layer contracts;
+- a gitleaks scan for secrets;
+- whitespace and end-of-file fixes.
+
+CI on GitHub Actions runs `make check` and a gitleaks scan on every push to `main` and on every PR.
+That scan covers only the new commits. A weekly scheduled run, which can also be triggered by hand,
+scans the full git history.
+
+Planned. Each target arrives with its build step:
+
+```bash
+cp .env.example .env    # fill in local values; never commit .env (settings arrive in S01)
+make dev                # S02: start database, API, worker and web
+make migrate            # S03: apply migrations
+make ingest             # S06: sync configured sources
+make seed-demo          # S11: load clearly marked synthetic data
+make evaluate           # S19: score verified resolutions
+make daily              # S20: run the daily pipeline
 ```
 
 ## Documentation
