@@ -173,3 +173,56 @@ def test_secret_bytes_are_registered_in_the_form_bytes_are_logged() -> None:
 
 def test_secret_values_is_empty_without_secret_fields() -> None:
     assert load_settings(env_file=None).secret_values() == []
+
+
+def test_runtime_defaults_bind_to_loopback_and_leave_the_password_unset() -> None:
+    settings = load_settings(env_file=None)
+
+    assert (settings.api_host, settings.api_port) == ("127.0.0.1", 8000)
+    assert (settings.database_host, settings.database_port) == ("127.0.0.1", 55432)
+    assert (settings.database_name, settings.database_user) == ("foresight", "foresight")
+    assert settings.database_password is None
+
+
+def test_database_password_is_a_secret_registered_for_redaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FORESIGHT_DATABASE_PASSWORD", "local-db-pass")
+
+    settings = load_settings(env_file=None)
+
+    assert "local-db-pass" not in repr(settings)
+    assert settings.secret_values() == ["local-db-pass"]
+
+
+@pytest.mark.parametrize("name", ["FORESIGHT_API_PORT", "FORESIGHT_DATABASE_PORT"])
+@pytest.mark.parametrize("value", ["0", "65536", "-1"])
+def test_ports_outside_the_tcp_range_are_rejected(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValidationError, match=name.removeprefix("FORESIGHT_").lower()):
+        load_settings(env_file=None)
+
+
+@pytest.mark.parametrize(
+    "name", ["FORESIGHT_API_HOST", "FORESIGHT_DATABASE_HOST", "FORESIGHT_DATABASE_NAME"]
+)
+def test_blank_names_are_rejected(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv(name, "   ")
+
+    with pytest.raises(ValidationError, match=name.removeprefix("FORESIGHT_").lower()):
+        load_settings(env_file=None)
+
+
+def test_env_example_lists_exactly_the_known_settings() -> None:
+    # Lockstep (CLAUDE.md): every setting is documented in .env.example, and nothing else is.
+    example = Path(__file__).resolve().parents[3] / ".env.example"
+    documented = {
+        line.split("=", 1)[0]
+        for line in example.read_text().splitlines()
+        if line.startswith("FORESIGHT_")
+    }
+
+    assert documented == {f"FORESIGHT_{name.upper()}" for name in Settings.model_fields}

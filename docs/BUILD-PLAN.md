@@ -26,7 +26,7 @@ Status values: `Not started` · `In progress` · `In review` (code review runnin
 |---|---|---|---|
 | S00 | Repository bootstrap and quality gates | FND-01 (part) | Done |
 | S01 | Core contracts: time, clock, IDs, config, errors, logging | FND-01 (part) | Done |
-| S02 | Local runtime skeleton (DB, API health, worker, web) | FND-01 | Not started |
+| S02 | Local runtime skeleton (DB, API health, worker, web) | FND-01 | Done |
 | S03 | Schema foundation and integration-test harness | FND-02 | Not started |
 | S04 | Point-in-time observation retrieval | FND-02, FND-03 (part) | Not started |
 | S05 | Ingestion framework (adapter contract, central ingestion, quarantine, snapshots) | FND-02, FND-03 (part) | Not started |
@@ -231,6 +231,9 @@ and the project rules in [CLAUDE.md](../CLAUDE.md).
   - Missing values stored distinct from zero.
   - Repository ports defined in the domain modules and implemented in `persistence`.
   - Integration-test harness running against ephemeral PostgreSQL (ADR-0004).
+  - An integration test that the S02 readiness probe (`PostgresConnectivityCheck`) reports a real
+    database available, and reports wrong credentials as unavailable. S02 unit-tests the probe with
+    an injected `connect` function.
   - `make migrate`.
 - **Out of scope:** Claims, signals and question tables, which arrive with their steps.
 - **Acceptance:**
@@ -330,6 +333,8 @@ and the project rules in [CLAUDE.md](../CLAUDE.md).
   - Cursor pagination.
   - Machine-readable error envelope.
   - OpenAPI generated from the Pydantic models, with a generated TypeScript client in `apps/web`.
+    Switch the S02 placeholder's readiness call (`apps/web/lib/api-readiness.ts`, a bare `fetch`
+    that reads only the HTTP status) to the generated client.
   - Minimal web page that shows a series' observations and vintages as of a chosen date.
 - **Out of scope:** Evidence browser and job endpoints (S10).
 - **Acceptance:**
@@ -717,6 +722,146 @@ Add one entry per completed step, newest first.
 - Docs updated: <list>
 - Assumptions / limitations / follow-ups: <list, with OPEN-QUESTIONS ids if any>
 ```
+
+### S02 — Local runtime skeleton — 2026-12-01
+
+- **Suggested commit message:** `feat(runtime): S02 local runtime skeleton — compose PostgreSQL, API health, worker stub, Next.js web, make dev`
+- **Spec sections updated:**
+  - §4.2: the local deployment row now reflects that compose runs PostgreSQL only.
+  - §11: the health endpoints are unversioned, with their bodies, `no-store` and the probe timeout.
+  - §16: the `compose.yaml` and `apps/web` markers, the toolchain line and the commands that now
+    exist.
+- **Acceptance:** all four criteria met.
+  - **Clean clone:** on a simulated clean clone (no `.env`, `.venv` or `node_modules`), `make dev`
+    generated `.env`, installed both toolchains and brought up all four processes. `make check`
+    also passes there.
+  - **Health checks:** `/health/live` returns 200 `{"status":"live"}`. `/health/ready` returns
+    200 with the database available.
+  - **Database stopped:** `/health/ready` returns 503 `not_ready` within 20 ms, while live stays
+    200 and the web page shows "Not ready". A frozen database (`docker compose pause`) is bounded
+    by the 2 s connect timeout. Readiness recovers after restart and unpause. On a fresh volume,
+    the first probe is already 200.
+  - **Web gates:** ESLint, `tsc --noEmit` (strict) and Vitest run in `make check`. A probe file
+    with a type error and an `any` was rejected by both typecheck and lint.
+  - **Shutdown:** verified live. Stop signals and HUP stop all processes. A double stop kills at
+    once. A crashed child stops the others. No process is left running.
+  - **Spec acceptance tests A01–A24:** none apply to S02.
+- **Code review, round 1 (`/code-review high`):** 8 findings; 7 fixed, 1 recorded as an
+  exception.
+  1. The healthcheck passed during initdb, because the image's temporary server listens on the
+     Unix socket only. It now probes `--host 127.0.0.1`.
+  2. With no password set, the probe could authenticate through `PGPASSWORD` or `~/.pgpass`.
+  3. `wait -n` returned on stopped jobs, and nothing escalated to SIGKILL.
+  4. Closing the terminal (SIGHUP) orphaned the processes.
+  5. A password filled into an existing `.env` kept a world-readable mode.
+  6. A `$` in a password parsed differently in compose and the API, and the comment claiming
+     compose and settings "cannot drift" was untested. Now documented, and a test pins the compose
+     defaults to the `Settings` defaults.
+  7. README and ADR said the worker live-reloads. It doesn't.
+  8. *Exception:* the web page uses a bare `fetch`. It reads only the HTTP status and declares no
+     response types. Switching to the generated client is added to S07 scope.
+- **Code review, round 2 (fixes only):** 9 findings; 8 fixed, 1 partly dismissed.
+  1. `Event.set()` in a signal handler could self-deadlock on the Event's non-reentrant lock. The
+     handler now only stores the signal, and the main loop polls and logs.
+  2. A second signal during the grace period killed the script before it sent SIGKILL.
+  3. There was no bash version guard.
+  4. A test compared against `Settings()`, which reads the developer's environment.
+  5. An empty `SecretStr` bypassed the password guard.
+  6. A child forked before its PID was recorded could be missed.
+  7. The `$` wording in `.env.example` was inaccurate.
+  8. An inline `# comment` was read as a set password.
+  9. *Partly dismissed:* the request to log a missing password only once. The probe stays
+     stateless and runs once per request, so the warning repeats. A fix-it `hint` was added.
+- **Code review, round 3 (fixes only):** 4 findings; 4 fixed.
+  1. Under job control, a second Ctrl-C hit only the grace loop's foreground `sleep`. Process
+     supervision moved to `tools/supervise.sh`, with job control on only while launching.
+  2. A password starting with `#` would have been overwritten.
+  3. `"" # todo` counted as set.
+  4. The supervisor had no regression tests. It now has pseudo-terminal tests that send real
+     Ctrl-C keystrokes. The double-Ctrl-C test fails on the round-2 script.
+- **Code review, round 4 (fixes only):** 7 findings; 7 fixed.
+  1. A process left in the group of a command whose own exit ended `wait -n` was never
+     signalled. Groups are now recorded at launch, and the test for it fails on the round-3
+     script.
+  2. A non-integer `SUPERVISE_GRACE_SECONDS` broke shutdown and was evaluated as arithmetic.
+  3. A stop arriving mid-launch left job control on.
+  4. Test teardown could orphan children.
+  5. The tests didn't cover the SIGTERM (143) and clean-exit (0) paths.
+  6. `${VAR}` values are not expanded by `local_env`. Documented as a limitation.
+  7. A unit test used unseeded randomness. `generate_password` now takes a byte source.
+
+  No fifth round: the round-4 fixes are small and local, and each has a regression test shown to
+  fail without it.
+- **Found during live verification, fixed with tests:**
+  - The worker logged "stop requested" twice. `uv run` forwards the process group's SIGTERM, and
+    the second handler ran nested inside the first.
+  - Next.js 16.4 writes an `AGENTS.md` into `apps/web` on every `next dev`. Disabled with
+    `agentRules: false`. Next.js telemetry is also disabled (`NEXT_TELEMETRY_DISABLED=1`).
+- **Security review:** n/a for this step. Choices that matter for security:
+  - every process binds to loopback;
+  - no committed database password (generated into a 0600 `.env`, and compose refuses to start
+    without one);
+  - the health endpoints return no error detail;
+  - Swagger UI and ReDoc are off, because they load scripts from a third-party CDN;
+  - `server_header=False`;
+  - uvicorn logs go through the redacting JSON handler;
+  - `API_BASE_URL` is server-only.
+- **Engineering-principles checklist:**
+  - *Single responsibility:* readiness port and aggregation (`core/health`); PostgreSQL probe
+    (`persistence/connectivity`); HTTP mapping (`api/health`); composition (`api/main`,
+    `worker/main`); signal capture (`StopRequest`); `.env` bootstrap, URL derivation and process
+    supervision are each their own tool.
+  - *Placement and coupling:* the port is in `core`, the implementation in `persistence`, and
+    wiring only in `entrypoints`. The import contracts are kept, and nothing global is added.
+  - *Testability:* `connect`, `sleep`, the byte source and the readiness checks are all
+    injected. API tests run in process.
+  - *Smells:* a control flag was avoided (the probe's password branch is split into
+    `is_available` and `_probe`). Duplicated defaults between compose and settings are pinned by
+    a test.
+  - *What could break:* `make check` now needs pnpm and Docker (CI installs pnpm, and Docker is
+    preinstalled on ubuntu-latest), plus util-linux `setsid` for the supervisor tests.
+- **Docs updated:**
+  - README (status, architecture, layout, prerequisites, `make dev`, health checks,
+    configuration)
+  - CLAUDE.md (commands; web toolchain, compose and supervisor test notes; health exception to
+    `/api/v1`)
+  - `.env.example`
+  - spec §4.2, §11, §16
+  - ADR-0002 (toolchain pins, local runtime section with a Mermaid diagram)
+  - TESTING-STRATEGY (web command, compose and supervisor tooling tests, API test approach)
+  - GLOSSARY (liveness, readiness)
+  - this plan (S03 and S07 scope follow-ups)
+- **New runtime dependencies:**
+  - `fastapi` (ADR-0002). It brings `starlette` and `opentelemetry-api`; the API package is
+    no-op without an SDK, and nothing is exported.
+  - `uvicorn`: FastAPI's standard ASGI server, small, not named in ADR-0002 before; now recorded
+    there.
+  - `psycopg[binary]` (ADR-0002). The binary wheel bundles libpq, so no system package is needed.
+  - Web: `next` 16.4, `react` and `react-dom` 19.3.
+- **New dev dependencies:**
+  - `httpx2`, for FastAPI's `TestClient`. Starlette 1.10 deprecated plain `httpx` for this.
+  - Web: TypeScript 6.0 (`typescript-eslint` supports `<6.1`), ESLint 9 (`eslint-config-next`'s
+    React, import and a11y plugins support only up to 9), `eslint-config-next`, Vitest 5, jsdom,
+    Testing Library, and `@types/*`.
+  - The Node 24.23 runtime, installed by pnpm from `devEngines.runtime`.
+  - CI: `pnpm/action-setup` v6.1.1, pinned by SHA.
+- **Decisions made inside agreed scope, flagged for the PO:**
+  - Local process model: PostgreSQL in compose, with the API, worker and web as host processes.
+  - Database host port 55432, because 5432 is already in use on this workstation.
+  - The local DB password is generated on the first `make dev`.
+  - Health endpoints are at the root, outside `/api/v1`.
+  - The web page calls the API server-side, so the API needs no CORS.
+  - The worker polls every 0.25 s for a stop request.
+  - `make dev-down` was added.
+- **Limitations and follow-ups:**
+  - S03: an integration test of the readiness probe against real PostgreSQL (added to S03 scope).
+  - S07: switch the web readiness call to the generated client (added to S07 scope).
+  - `make dev` and the supervisor need Linux or WSL with bash ≥ 4.3. macOS's bash 3.2 is
+    refused with a clear message.
+  - Changing the DB password after the first run requires recreating the volume (README).
+  - uvicorn adds a `color_message` field, containing ANSI codes, to some log lines. It's harmless
+    and left for now.
+  - CI hasn't run the web gates yet. They run on the first push of this step.
 
 ### S01 — Core contracts: time, clock, IDs, config, errors, logging — 2026-11-30
 

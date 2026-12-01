@@ -4,12 +4,14 @@ A private research platform for a single operator. It detects emerging change, p
 probabilistic forecasts** on resolvable questions, scores them honestly against baselines, and in
 later phases explores causal hypotheses, scenarios and actor responses.
 
-> **Status: foundation in progress.** Build steps **S00** (repository bootstrap and quality gates)
-> and **S01** (core contracts) are done. In place: quality gates, CI, UTC-only time types with
-> DST-safe conservative availability, clock/ID/randomness ports, typed settings, a domain error
-> taxonomy and redacting JSON logging. There is no runnable application yet. Next step: **S02**
-> (local runtime skeleton). See
-> [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md).
+> **Status: foundation in progress.** Build steps **S00** (repository bootstrap and quality gates),
+> **S01** (core contracts) and **S02** (local runtime skeleton) are done. In place: quality gates
+> for Python and the web app, CI, UTC-only time types with DST-safe conservative availability,
+> clock/ID/randomness ports, typed settings, a domain error taxonomy, redacting JSON logging, and a
+> runnable skeleton. `make dev` starts PostgreSQL, the API (health checks only), a worker stub and a
+> placeholder web page. There is no schema and no research data yet. Next step: **S03** (schema
+> foundation). See [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and
+> [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md).
 
 ## What it does
 
@@ -54,7 +56,8 @@ flowchart LR
 ```
 
 The system is a modular monolith: a FastAPI API, a Python worker with a PostgreSQL-backed job queue,
-PostgreSQL, and a Next.js dashboard, all run locally with Docker Compose. See the
+PostgreSQL, and a Next.js dashboard. Locally, PostgreSQL runs in Docker Compose and the other three
+run as local processes, all started by `make dev`. See the
 [spec §4](docs/strategic-foresight-system-spec.md#4-system-architecture) and [ADR-0001](docs/adr/0001-modular-monolith.md).
 
 ## Repository layout ([ADR-0002](docs/adr/0002-repository-layout-and-toolchain.md))
@@ -62,10 +65,11 @@ PostgreSQL, and a Next.js dashboard, all run locally with Docker Compose. See th
 ```text
 docs/                 spec, build plan, ADRs, runbooks, model cards, generated OpenAPI schema
 src/foresight_engine/ Python modules: core, evidence, signals, forecasting, evaluation, reporting,
-                      persistence, entrypoints/{api,worker,cli}   (skeleton exists; code from S01)
-tests/                tooling (exists); unit, integration, acceptance (A01–A24), replay, fixtures
-tools/                dev tooling, e.g. custom import-linter contracts (not shipped)
-apps/web/             Next.js research dashboard (S02)
+                      persistence, entrypoints/{api,worker,cli}
+tests/                unit, tooling (exist); integration, acceptance (A01–A24), replay, fixtures
+tools/                dev tooling: import-linter contracts, make dev scripts (not shipped)
+apps/web/             Next.js research dashboard (placeholder page from S02)
+compose.yaml          local PostgreSQL for make dev
 domain_packs/         topic configuration: macro_us, financial_infrastructure, emerging_technology (S06)
 ```
 
@@ -74,18 +78,53 @@ domain_packs/         topic configuration: macro_us, financial_infrastructure, e
 - git
 - [uv](https://docs.astral.sh/uv/), which installs the pinned Python version (3.13)
 - Docker with Compose (PostgreSQL 17 runs in a container)
-- Node.js 24 LTS and pnpm
-- GNU Make
+- pnpm 11 (for example through `corepack enable`). pnpm downloads the Node 24 runtime that
+  `apps/web` pins, so the Node already on your machine only needs to be able to run pnpm.
+- GNU Make, and bash 4.3 or later (`make dev` checks)
 
 ## Getting started
 
 Available now:
 
 ```bash
-make setup              # install the locked Python toolchain (uv) and the pre-commit hooks
-make check              # all quality gates: format, lint, import contracts, strict types, tests
+make setup              # install the locked Python and web toolchains and the pre-commit hooks
+make check              # all quality gates: Python format, lint, import contracts, strict types,
+                        # tests; then web lint, strict TypeScript and Vitest
+make dev                # start PostgreSQL, the API, the worker and the web app (Ctrl-C stops them)
+make dev-down           # stop the PostgreSQL container (its data is kept)
 make help               # list available targets
 ```
+
+### Running locally with `make dev`
+
+On a clean clone, `make dev`:
+
+1. creates `.env` from `.env.example` if you don't have one, and fills in a randomly generated
+   `FORESIGHT_DATABASE_PASSWORD` if it is missing or empty. It never overwrites a password that is
+   already set, and never prints it;
+2. starts PostgreSQL 17 in Docker Compose on `127.0.0.1:55432` and waits until it is healthy;
+3. runs three local processes, each logging to the same terminal:
+   - the API on <http://127.0.0.1:8000>, reloading when `src/` changes;
+   - the worker, a stub that logs start and stop until the job system arrives in S09. It does
+     **not** reload: restart `make dev` after changing worker code;
+   - the web app on <http://127.0.0.1:3000>, reloading on changes. Its placeholder page shows
+     whether the API is ready.
+
+Ctrl-C (or closing the terminal) stops all three: each gets SIGTERM, then SIGKILL after 10 seconds.
+A second Ctrl-C kills them at once. If one of them exits, the others are stopped too
+(`tools/supervise.sh`). PostgreSQL keeps running until `make dev-down`.
+
+Health checks, unauthenticated and outside `/api/v1` (spec §11):
+
+```bash
+curl http://127.0.0.1:8000/health/live   # 200 {"status":"live"} while the API process is up
+curl http://127.0.0.1:8000/health/ready  # 200 when the database is reachable, otherwise 503
+```
+
+PostgreSQL keeps the password it was first initialised with. If you change
+`FORESIGHT_DATABASE_PASSWORD` afterwards, readiness stays 503 and the API logs
+`password authentication failed`. To start over, run `make dev-down`, then
+`docker volume rm foresight-engine_pgdata` (this **deletes the local database**), then `make dev`.
 
 `make setup` installs git hooks that run on every commit:
 
@@ -102,8 +141,6 @@ scans the full git history.
 Planned. Each target arrives with its build step:
 
 ```bash
-cp .env.example .env    # fill in local values; never commit .env (settings arrive in S01)
-make dev                # S02: start database, API, worker and web
 make migrate            # S03: apply migrations
 make ingest             # S06: sync configured sources
 make seed-demo          # S11: load clearly marked synthetic data
@@ -131,6 +168,17 @@ order, and the first one found wins:
 |---|---|---|
 | `FORESIGHT_LOG_LEVEL` | `INFO` | Minimum level of the structured JSON log on stderr. Case-insensitive. |
 | `FORESIGHT_KILL_SWITCH` | `false` | Global stop for every network or model-provider job. The job runner enforces it from S09, and the model gateway from S15. |
+| `FORESIGHT_API_HOST` | `127.0.0.1` | Interface the API binds to. Keep it on loopback: there's no authentication until S07. |
+| `FORESIGHT_API_PORT` | `8000` | API port. `make dev` also points the web app at it. |
+| `FORESIGHT_DATABASE_HOST` | `127.0.0.1` | PostgreSQL host. |
+| `FORESIGHT_DATABASE_PORT` | `55432` | PostgreSQL port. Compose publishes the container here, on loopback only. |
+| `FORESIGHT_DATABASE_NAME` | `foresight` | Database name, used by the API and by compose. |
+| `FORESIGHT_DATABASE_USER` | `foresight` | Database role, used by the API and by compose. |
+| `FORESIGHT_DATABASE_PASSWORD` | none (secret) | Generated into `.env` by the first `make dev`. Compose refuses to start without it. |
+
+The web app's server reads one variable of its own, `API_BASE_URL` (default
+`http://127.0.0.1:8000`). `make dev` derives it from `FORESIGHT_API_HOST` and `FORESIGHT_API_PORT`.
+It has no `NEXT_PUBLIC_` prefix, so it never reaches the browser.
 
 Logs are one JSON object per line, with UTC timestamps. These are redacted before anything is
 written:

@@ -35,6 +35,15 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
+      # Installs the pnpm version in apps/web/package.json (packageManager). pnpm then installs
+      # the Node runtime pinned there (devEngines), so CI and local runs use the same Node.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: apps/web/package.json
+          standalone: true
+          cache: true
+          cache_dependency_path: apps/web/pnpm-lock.yaml
+      # Docker (for the compose.yaml tooling tests) is preinstalled on ubuntu-latest.
       - name: Quality gates
         run: make check
 
