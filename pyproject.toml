@@ -4,7 +4,11 @@ version = "0.1.0"
 description = "Private research platform for point-in-time evidence, auditable probabilistic forecasts and honest evaluation."
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "tzdata>=2026.6",
+]
 
 [build-system]
 requires = ["uv_build>=0.12.17,<0.13.0"]
@@ -113,20 +117,28 @@ ban-relative-imports = "all"
     "S101",     # assert is how pytest works
     "PLR2004",  # literal values are expected in tests
 ]
+# The only module allowed to call the banned clock, randomness and ID APIs: it implements the
+# core ports that wrap them (CLAUDE.md "Quality-gate notes").
+"src/foresight_engine/core/system.py" = ["TID251"]
 "tests/tooling/**" = [
     "S603",     # tooling tests run the project's own dev tools with fixed arguments
     "TID251",   # ...which needs subprocess; these tests never read the clock or use randomness
 ]
 
 # ---------------------------------------------------------------------------
-# Mypy: strict typing on all code. The pydantic plugin is enabled in S01, the step that adds
-# pydantic (mypy cannot load the plugin before the package is installed).
+# Mypy: strict typing on all code, with the pydantic plugin (ADR-0002)
 # ---------------------------------------------------------------------------
 [tool.mypy]
 python_version = "3.13"
 strict = true
 warn_unreachable = true
 files = ["src", "tests", "tools"]
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
 
 # ---------------------------------------------------------------------------
 # Pytest (docs/TESTING-STRATEGY.md)

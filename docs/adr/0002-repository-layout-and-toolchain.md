@@ -73,7 +73,7 @@ dependency versions after compatibility tests").
 | Types | `mypy --strict`. The pydantic plugin is enabled in S01, the step that adds pydantic, because mypy can't load the plugin before the package is installed. |
 | Tests | `pytest`, `hypothesis`, and `testcontainers` per ADR-0004 |
 | Layering | `import-linter` (ADR-0001), with custom contracts in `tools/import_contracts.py` |
-| Backend | FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2.x, Alembic, psycopg 3, httpx |
+| Backend | FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2.x, Alembic, psycopg 3, httpx. `tzdata` supplies the IANA timezone database to `zoneinfo` where the OS doesn't, e.g. slim containers and Windows (added in S01). |
 | Analysis | NumPy, pandas, SciPy, statsmodels, each added only when a step needs it |
 | Database | PostgreSQL 17 (Docker image) |
 | Web | Node 24 LTS, pnpm, Next.js (App Router), TypeScript strict, ESLint, Vitest with Testing Library, and Playwright from S21 |

@@ -25,7 +25,7 @@ Status values: `Not started` · `In progress` · `In review` (code review runnin
 | Step | Title | Spec IDs | Status |
 |---|---|---|---|
 | S00 | Repository bootstrap and quality gates | FND-01 (part) | Done |
-| S01 | Core contracts: time, clock, IDs, config, errors, logging | FND-01 (part) | Not started |
+| S01 | Core contracts: time, clock, IDs, config, errors, logging | FND-01 (part) | Done |
 | S02 | Local runtime skeleton (DB, API health, worker, web) | FND-01 | Not started |
 | S03 | Schema foundation and integration-test harness | FND-02 | Not started |
 | S04 | Point-in-time observation retrieval | FND-02, FND-03 (part) | Not started |
@@ -278,6 +278,10 @@ and the project rules in [CLAUDE.md](../CLAUDE.md).
     - versions corrections;
     - writes tombstones;
     - advances the cursor only after commit.
+  - Source timestamp parsing that keeps the original text and precision. Local times are
+    converted with `core.timestamps.as_utc`, so a time skipped by DST is rejected. An ambiguous
+    fall-back time is quarantined unless the source says which offset it means; it is never
+    resolved by Python's default `fold=0` (S01 follow-up).
   - Snapshot store port, with a local-disk implementation and content-addressed paths.
   - Source registry loaded from domain-pack config, enforcing each source's retention/license policy.
   - Hardened HTTP client:
@@ -713,6 +717,98 @@ Add one entry per completed step, newest first.
 - Docs updated: <list>
 - Assumptions / limitations / follow-ups: <list, with OPEN-QUESTIONS ids if any>
 ```
+
+### S01 — Core contracts: time, clock, IDs, config, errors, logging — 2026-11-30
+
+- **Suggested commit message:** `feat(core): S01 core contracts — UTC time, ports, settings, errors, redacting logs`
+- **Spec sections updated:** none. The implementation refines §5.2–5.3 and §15 without
+  contradicting them. The new value sets (`TimePrecision`, `AvailabilityConfidence`) are recorded
+  in GLOSSARY.
+- **Acceptance:** all criteria met; 257 tests pass on a simulated clean clone.
+  - DST boundaries in `America/New_York` are tested. So is every day of 2015–2027 in nine zones
+    with tricky transitions (Cairo, Nuuk, Beirut, Asunción, Santiago, Havana, São Paulo,
+    Lord Howe, New York).
+  - Date-only → conservative end-of-day is tested, including midnight fall-back, spring-forward
+    over 23:59, wholly skipped dates (Samoa 2011) and a synthetic 24-hour jump.
+  - Naive datetimes are rejected, as are DST-skipped local times and out-of-range instants.
+  - Settings validation is tested.
+  - Secrets are redacted in log output.
+  - The A24 date-precision half is covered at unit level by the property test
+    `test_no_instant_within_the_release_day_follows_availability`. The acceptance test itself
+    comes with S04.
+- **Code review, round 1:** 9 findings, all fixed with regression tests.
+  1. Midnight fall-back zones were an hour early. This was a leakage risk.
+  2. Nuuk crashed.
+  3. `.env` rejected keys from other tools and echoed values in errors.
+  4. camelCase, plural and pair key names leaked.
+  5. Escaped forms of secrets, secrets used as keys, and numeric secrets leaked.
+  6. `OverflowError` escaped pydantic.
+  7. Nested secrets were missed.
+  8. Unknown environment variables were silently ignored.
+  9. Empty and lowercase values were rejected.
+- **Code review, round 2:** 10 findings, all fixed.
+  1. Acronym names were missed (`DBPassword`, `APIToken`, …).
+  2. More escape variants leaked.
+  3. Model and dataclass fields were not checked by name.
+  4. Message arguments were not redacted by name.
+  5. `SecretBytes` were registered in the wrong form.
+  6. Treating any two-item list as a name/value pair caused false positives.
+  7. Redacted keys could collide and overwrite each other.
+  8. Empty unknown keys were handled differently by source.
+  9. Wholly skipped dates silently returned the previous day.
+  10. Overlapping secrets leaked a fragment.
+- **Code review, round 3:** 10 findings; 9 fixed and 1 hypothetical. The logging module was split
+  into `core/redaction.py` (data → redacted JSON-safe values) and `structured_logging.py`
+  (formatting and output). Fixed:
+  1. The format fallback leaked raw arguments. This was a regression from round 2.
+  2. `handleError` printed the arguments.
+  3. A cyclic object crashed the caller.
+  4. A mapping logged as the message was not redacted by name.
+  5. Byte-named header pairs were not recognised.
+  6. Extras named like standard fields overwrote them.
+  7. Pydantic extra and computed fields were dropped.
+  8. Ordinary `%r` arguments were changed.
+  9. NaN produced invalid JSON.
+
+  The skipped-date check was also hardened against a hypothetical 24-hour jump that starts after
+  midnight. It is tested with a synthetic TZif zone.
+- **Code review, round 4 (fixes only):** 9 findings; 9 fixed.
+  1. `handleError` could raise `BrokenPipeError` into the caller.
+  2. A dict argument with a non-string key lost the record.
+  3. A credential nested beyond the depth limit was treated as unchanged.
+  4. One raising computed field lost the whole entry. It now renders as `<unrepresentable>`.
+  5. A non-string message dropped its arguments.
+  6. NamedTuple fields were not checked by name.
+  7. `_`-prefixed extras were dropped.
+  8. Replaced handlers were not flushed or closed.
+  9. A control-flag parameter was split into two functions.
+
+  No fifth round: the round-4 fixes were small and local, and each has a regression test.
+- **Security review:** n/a for this step.
+- **Docs updated:**
+  - README (status, configuration)
+  - `.env.example`
+  - GLOSSARY (time types, `TimePrecision`/`AvailabilityConfidence` values, conservative end of
+    day, ports, domain errors)
+  - TESTING-STRATEGY (deterministic hypothesis profile, injected ports, pytest log-capture note)
+  - CLAUDE.md (UTC invariant, config, logging and errors conventions)
+  - ADR-0002 (`tzdata`, mypy pydantic plugin enabled)
+  - this plan (S05 scope: parsing source timestamps)
+- **New runtime dependencies:**
+  - `pydantic` and `pydantic-settings`, approved in ADR-0002.
+  - `tzdata`: the IANA timezone data for `zoneinfo` in slim containers and on Windows. It's pure
+    data and maintained by the CPython core developers.
+- **Decisions made inside agreed scope, flagged for the PO:**
+  - `as_utc` rejects local times skipped by DST rather than guessing.
+  - `AvailabilityConfidence` values are `verified`, `publisher_stated` and `conservative_estimate`.
+  - Unknown availability stays a null `available_at`, per spec §5.3.
+  - Settings use the `FORESIGHT_` prefix. Unknown prefixed keys are rejected, and empty means
+    unset.
+  - Logging redaction hides `token_count`-style names on purpose. `input_tokens` stays readable.
+- **Limitations and follow-ups:**
+  - Log redaction is a safety net. Unregistered secrets under innocuous names can't be
+    recognised.
+  - Parsing source timestamps, including ambiguous fall-back times, is added to S05 scope.
 
 ### S00 — Repository bootstrap and quality gates — 2026-11-30
 

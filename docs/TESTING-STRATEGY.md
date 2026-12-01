@@ -47,19 +47,27 @@ history on the weekly schedule and on manual dispatch.
 
 ## Determinism rules
 
-1. Inject the `Clock`, `RandomSource`, ID generator, HTTP client, model gateway and repositories.
-   Never call `datetime.now()`, `random` or `uuid4()` directly in domain code. Lint or review catches
-   violations.
+1. Inject the `Clock`, `MonotonicClock`, `RandomSource`, `IdGenerator`, HTTP client, model gateway
+   and repositories. Never call `datetime.now()`, `random` or `uuid4()` directly in domain code.
+   Lint (ruff `TID251`) or review catches violations. Tests use `FixedClock`,
+   `ManualMonotonicClock`, `SequentialIdGenerator` and `SeededRandomSource` from `core`.
 2. Unit tests use a fixed clock, set to explicit UTC instants, and seeded RNGs.
 3. HTTP is tested with recorded fixtures stored under `tests/fixtures/<source>/`. Unit and integration
    tests never touch the live network.
 4. LLM behaviour is tested with the deterministic `FakeModelGateway`. Its scripted outputs include
    invalid, malicious and over-budget cases.
-5. Use property-based tests (`hypothesis`) for the math and for invariants:
+5. Hypothesis is **derandomized** (profile in `tests/conftest.py`): the same examples run on
+   every run, with no example database. Use property-based tests for the math and for
+   invariants:
    - scoring;
    - robust z-scores;
    - aggregation probabilities staying within [0,1];
    - point-in-time eligibility, so no generated cutoff can return a later version.
+
+6. pytest (9.x) attaches its own log-capture handlers to *every* logger, including loggers with
+   `propagate = False`. To test formatting of deliberately broken records, call
+   `JsonLogFormatter.format()` on a `logging.LogRecord` directly instead of logging through a
+   logger.
 
 ## Fixture rules
 
