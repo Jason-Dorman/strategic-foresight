@@ -42,6 +42,13 @@ def _upper(value: object) -> object:
     return value.upper() if isinstance(value, str) else value
 
 
+TcpPort = Annotated[int, Field(ge=1, le=65535)]
+"""A TCP port number (1-65535)."""
+
+Name = Annotated[str, Field(min_length=1, pattern=r"\S")]
+"""A host, database or user name: non-empty and not only whitespace."""
+
+
 class UnknownSettingError(ValueError):
     """``FORESIGHT_*`` variables that match no setting. The message lists names only."""
 
@@ -67,6 +74,28 @@ class Settings(BaseSettings):
         description=(
             "Global stop for every job that calls the network or a model provider (spec 15). "
             "Enforced by the job runner (S09) and the model gateway (S15)."
+        ),
+    )
+    api_host: Name = Field(
+        default="127.0.0.1",
+        description="Interface the API binds to. Loopback by default: never expose it unproxied.",
+    )
+    api_port: TcpPort = Field(default=8000, description="TCP port the API listens on.")
+    database_host: Name = Field(default="127.0.0.1", description="PostgreSQL host.")
+    database_port: TcpPort = Field(
+        default=55432,
+        description=(
+            "PostgreSQL port. Compose publishes the container here on loopback; the default "
+            "avoids clashing with a PostgreSQL already installed on 5432."
+        ),
+    )
+    database_name: Name = Field(default="foresight", description="PostgreSQL database name.")
+    database_user: Name = Field(default="foresight", description="PostgreSQL role.")
+    database_password: SecretStr | None = Field(
+        default=None,
+        description=(
+            "PostgreSQL password. No default: `make dev` generates a local one into .env. "
+            "Without it the readiness check reports the database unavailable."
         ),
     )
 

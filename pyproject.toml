@@ -5,10 +5,17 @@ description = "Private research platform for point-in-time evidence, auditable p
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "fastapi>=0.165.0",
+    "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
     "tzdata>=2026.6",
+    "uvicorn>=0.55.0",
 ]
+
+[project.scripts]
+foresight-api = "foresight_engine.entrypoints.api.main:main"
+foresight-worker = "foresight_engine.entrypoints.worker.main:main"
 
 [build-system]
 requires = ["uv_build>=0.12.17,<0.13.0"]
@@ -120,6 +127,9 @@ ban-relative-imports = "all"
 # The only module allowed to call the banned clock, randomness and ID APIs: it implements the
 # core ports that wrap them (CLAUDE.md "Quality-gate notes").
 "src/foresight_engine/core/system.py" = ["TID251"]
+# Generates the local database password into the git-ignored .env (make dev): security code
+# that genuinely needs the secrets module.
+"tools/local_env.py" = ["TID251"]
 "tests/tooling/**" = [
     "S603",     # tooling tests run the project's own dev tools with fixed arguments
     "TID251",   # ...which needs subprocess; these tests never read the clock or use randomness
@@ -226,6 +236,7 @@ allowed_importers = ["foresight_engine.entrypoints"]
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.17.0",
     "hypothesis>=6.170.27",
     "import-linter>=2.17",
     "mypy>=2.4.1",

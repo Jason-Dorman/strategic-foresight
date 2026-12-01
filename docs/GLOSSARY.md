@@ -88,6 +88,8 @@ same change.
 | Job run | A durable queued unit of work, with a lease, attempts and an idempotency key (ADR-0003). |
 | Dead letter | A job that ran out of retries. Replaying it is a manual, audited action. |
 | Kill switch | A global configuration flag that stops all network and model jobs. |
+| Liveness | The process is running and answering HTTP (`GET /health/live`). It depends on nothing else. |
+| Readiness | Every dependency the process needs is available now (`GET /health/ready`, 503 when not). Computed by `assess_readiness` from `DependencyCheck` ports, e.g. `PostgresConnectivityCheck`. |
 | Daily brief | The daily edition generated from committed records. The LLM may compress its prose but may never change numbers or add unsourced claims. |
 | Spend reservation | An atomic hold against the LLM budget, taken before a call and reconciled afterwards. |
 

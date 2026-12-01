@@ -222,8 +222,8 @@ exist. Targets marked *planned* are added in the step shown. All Python tools ru
 | Command | Purpose | Available from |
 |---|---|---|
 | `make help` | List the targets that exist (the default target) | S00 ✅ |
-| `make setup` | `uv sync --locked`, then install the git pre-commit hooks | S00 ✅ |
-| `make check` | Every gate: format check, lint, import contracts, strict mypy, all tests. CI runs exactly this. Web gates are added at S02. | S00 ✅ |
+| `make setup` | `uv sync --locked`, `pnpm install --frozen-lockfile` for `apps/web`, then install the git pre-commit hooks | S00 ✅ (web from S02) |
+| `make check` | Every gate: format check, lint, import contracts, strict mypy, all tests, then the web gates (`web-check`). CI runs exactly this. | S00 ✅ (web from S02) |
 | `make fmt` | Apply ruff formatting and import sorting | S00 ✅ |
 | `make fmt-check` | Fail if any file needs formatting | S00 ✅ |
 | `make lint` | ruff (including complexity ≤ 10, determinism bans, UTC rule) and `lint-imports` (ADR-0001) | S00 ✅ |
@@ -231,7 +231,10 @@ exist. Targets marked *planned* are added in the step shown. All Python tools ru
 | `make test` | Whole pytest suite | S00 ✅ |
 | `make test-unit` | `tests/unit` only. Passes when the folder is empty. | S00 ✅ |
 | `make test-integration` | Tests marked `integration` (real PostgreSQL). Passes when none exist. | S00 ✅ (tests from S03) |
-| `make dev` | Start the DB, API, worker and web app locally | planned: S02 |
+| `make web-check` | Web gates: `web-lint` (ESLint, no warnings), `web-typecheck` (strict TypeScript), `web-test` (Vitest). Each runs `web-deps` first. | S02 ✅ |
+| `make web-deps` | `pnpm install --frozen-lockfile` for `apps/web`, including the Node 24 runtime pinned in its `package.json` | S02 ✅ |
+| `make dev` | Generate `.env` if missing, start PostgreSQL (compose), then run the API, worker and web app locally. Ctrl-C stops them. | S02 ✅ |
+| `make dev-down` | Stop the PostgreSQL container. Its data volume is kept. | S02 ✅ |
 | `make migrate` | Apply Alembic migrations | planned: S03 |
 | `make ingest` | Sync configured sources | planned: S06 (synchronous), S09 (enqueued) |
 | `make openapi` | Regenerate `docs/api/openapi.json` and the web client | planned: S07 |
@@ -277,7 +280,13 @@ exist. Targets marked *planned* are added in the step shown. All Python tools ru
   must run from the repository root.
 - **Ruff and Markdown:** ruff skips `*.md`. Code snippets in the docs are illustrative.
 - **Tooling tests:** `tests/tooling/` proves each gate rejects what it should. When you add or change
-  a gate, add a tooling test for it.
+  a gate, add a tooling test for it. `tests/tooling/test_compose.py` runs `docker compose config`,
+  which needs Docker but no daemon or network. `tests/tooling/test_supervise.py` drives
+  `tools/supervise.sh` through a pseudo-terminal, which needs util-linux `setsid`.
+- **Web toolchain:** `apps/web/package.json` pins pnpm (`packageManager`) and the Node runtime
+  (`devEngines.runtime`, which pnpm downloads), so the host's own Node version doesn't matter.
+  TypeScript stays on 6.0 and ESLint on 9 until `typescript-eslint` and the plugins that
+  `eslint-config-next` uses support newer majors ([ADR-0002](docs/adr/0002-repository-layout-and-toolchain.md)).
 
 ## Conventions
 
@@ -292,7 +301,8 @@ exist. Targets marked *planned* are added in the step shown. All Python tools ru
   - Invariants are enforced with constraints or triggers where possible, not only in application code.
   - Never use `create_all` outside throwaway scripts.
 - **API:**
-  - REST under `/api/v1`.
+  - REST under `/api/v1`. The exceptions are the unversioned, unauthenticated health checks
+    `/health/live` and `/health/ready`.
   - UTC ISO 8601 timestamps and cursor pagination.
   - Research endpoints take explicit `as_of` and `mode` parameters.
   - Errors use the codes from spec §11.

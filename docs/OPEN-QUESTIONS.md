@@ -32,6 +32,7 @@ How it works:
 | Q-13 | Initial live question set (≥ 10) | S23 | Open |
 | Q-14 | Resolution reviewer | S18, S23 | Open |
 | Q-15 | Spec amendment policy | Process (from S00) | Answered |
+| Q-16 | Public visibility and container images | Q-07 / S22 | Deferred |
 
 ---
 
@@ -216,3 +217,23 @@ Rule 3 requires docs to stay in lockstep with the code. The spec is the target d
     links to it.
   - Changes to scope, non-goals or requirements still need PO approval first (rule 4). Code may only
     "force" a spec change inside the scope the PO has already agreed.
+
+## Q-16 — Public visibility and container images
+
+The PO may later host the system as a personal website. The spec defines a private,
+single-operator tool (§2, §11, §15): research endpoints need authentication, there's no public
+research API, and nothing is published until it is manually exported. Some sources' licences also
+limit public redistribution.
+
+- **Proposed default:**
+  - Keep the spec as it is.
+  - Build Dockerfiles for the API, worker and web app, plus a CI job that builds them, once Q-07
+    is answered.
+- **Need from PO:**
+  - Which parts, if any, should be publicly visible.
+  - When to add container images.
+- **Answer (2026-12-01):** **Deferred.** Keep building to the spec as it stands. The PO will
+  decide what should be public, and how it is deployed, once the product is usable. Until then:
+  - nothing is built for public access;
+  - no container images are added for the API, worker or web app;
+  - S02's process model (`make dev`) stays as it is.

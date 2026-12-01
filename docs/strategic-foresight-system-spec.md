@@ -162,7 +162,7 @@ flowchart LR
 | Frontend | Next.js, TypeScript, React | Reusable research workspaces |
 | Actor simulation | NumPy first; Mesa when multi-agent scheduling is warranted | Dedicated simulation workers |
 | LLM | Provider-neutral adapter, schema-validated outputs | Multiple model providers and calibrated ensembles |
-| Deployment | Docker Compose local; small AWS deployment via Terraform | ECS, RDS, managed queues when warranted |
+| Deployment | Local: PostgreSQL in Docker Compose, with API, worker and web as local processes started by `make dev` ([ADR-0002](adr/0002-repository-layout-and-toolchain.md#local-runtime-s02)); small AWS deployment via Terraform | ECS, RDS, managed queues when warranted |
 | Observability | Structured logs, Prometheus-compatible metrics, alerts | Grafana or managed monitoring |
 
 No Kafka, graph database, Kubernetes cluster or vector service is required in the MVP. A relational graph of nodes and edges is sufficient until proven otherwise. Pin stable dependency versions after compatibility tests rather than adopting preview releases.
@@ -594,7 +594,7 @@ REST JSON, versioned under `/api/v1`. OpenAPI generated from typed models. Authe
 
 | Method | Endpoint | Purpose | Phase |
 |---|---|---|---|
-| GET | `/health/live`, `/health/ready` | Process and dependency readiness | P0 |
+| GET | `/health/live`, `/health/ready` (unversioned, at the root) | Process and dependency readiness | P0 |
 | GET | `/sources`, `/sources/{id}/status` | Coverage and freshness | P0 |
 | POST | `/ingestion/jobs` | Operator-triggered source sync | P0 |
 | GET | `/jobs/{id}` | Status, attempts and error | P0 |
@@ -639,6 +639,8 @@ Content-Type: application/json
   "question_version_id": "qv_001"
 }
 ```
+
+Health checks are the one exception to `/api/v1`: `GET /health/live` and `GET /health/ready` sit at the root, unauthenticated, and return only a status and dependency names, never versions, hosts or error causes, with `Cache-Control: no-store`. Live answers 200 `{"status": "live"}` whenever the process serves HTTP. Ready answers 200 `{"status": "ready", "dependencies": {"database": "available"}}`, or 503 with `"not_ready"` and each unavailable dependency marked `"unavailable"`. The database probe opens a fresh connection with a 2-second connect timeout.
 
 IDs are illustrative placeholders; production uses UUIDs. Live `as_of` must not be in the future, after question closure, or before the approved version exists. Do not allow a past live forecast to be presented as a contemporaneous prediction: delayed computations are timestamped with actual publication and scored only at eligible subsequent checkpoints. Replay is separately labeled. Errors include `INVALID_CONTRACT`, `QUESTION_CLOSED`, `INSUFFICIENT_EVIDENCE`, `SOURCE_RESTRICTED`, `BUDGET_EXCEEDED` and `REPLAY_NOT_ALLOWED`.
 
@@ -835,7 +837,7 @@ strategic-foresight/
       api/                       # FastAPI routers and dependency wiring
       worker/                    # Scheduler and job runner
       cli/                       # Commands behind make targets
-  apps/web/                      # Next.js research dashboard (S02)
+  apps/web/                      # Next.js research dashboard
   domain_packs/                  # (S06+)
     macro_us/
     financial_infrastructure/
@@ -849,12 +851,12 @@ strategic-foresight/
     tooling/                     # Proves the quality gates reject violations
   tools/                         # Dev tooling, e.g. custom import-linter contracts (not shipped)
   infra/terraform/               # Add only when hosting is required
-  compose.yaml                   # (S02)
+  compose.yaml                   # Local PostgreSQL (make dev)
   pyproject.toml  uv.lock  .python-version  Makefile  .env.example  .pre-commit-config.yaml
   .github/workflows/
 ```
 
-Toolchain: Python 3.13 managed by uv (lockfile `uv.lock`); ruff for formatting and linting with a cyclomatic-complexity limit of 10; strict mypy; pytest with hypothesis; import-linter contracts for the dependency direction; gitleaks secret scanning in pre-commit and CI; GitHub Actions running `make check`. Node 24 LTS, pnpm and Next.js for the web app; PostgreSQL 17.
+Toolchain: Python 3.13 managed by uv (lockfile `uv.lock`); ruff for formatting and linting with a cyclomatic-complexity limit of 10; strict mypy; pytest with hypothesis; import-linter contracts for the dependency direction; gitleaks secret scanning in pre-commit and CI; GitHub Actions running `make check`. Node 24 LTS (pinned per project through pnpm), pnpm and Next.js for the web app, with ESLint, strict TypeScript and Vitest gates in `make check`; FastAPI on uvicorn; PostgreSQL 17.
 
 Use a single Python package; directories are module boundaries, not individually published packages. Dependency direction ([ADR-0001](adr/0001-modular-monolith.md), enforced by import-linter): core contracts → no infrastructure dependencies; domain services → core interfaces; persistence and adapters implement those interfaces; entrypoints compose the system. Inject a clock, RNG, ID generator, repositories and external clients for deterministic tests; ruff bans, by name, direct use of the system clock, monotonic timers, unseeded randomness (including `numpy.random`) and clock-based UUIDs outside their port implementations, and bans standard-library network, process and database modules outside adapters. Every subpackage must be placed in the import-layer order; core and domain modules may import only allow-listed external packages; infrastructure libraries live in adapters, persistence and entrypoints. Use strict typing on domain boundaries, Pydantic for validation, migration checks, linting, formatting and CI. Avoid premature frameworks for agents; a bounded typed function pipeline is adequate.
 
@@ -872,7 +874,7 @@ make daily         # execute daily pipeline against configured sources
 make evaluate      # score eligible verified resolutions
 ```
 
-`setup`, `check` and `test` exist; each remaining command is added by its build step (see `docs/BUILD-PLAN.md` and the Commands table in `CLAUDE.md`). CI should run unit tests without network or paid calls; integration tests against an ephemeral PostgreSQL instance; replay fixtures with frozen evidence; optional explicitly enabled provider smoke tests. Pin dependencies and retain a lockfile. Never commit source data with restricted rights or live secrets.
+`setup`, `check`, `test` and `dev` exist (plus `dev-down`, which stops the local database, and the `web-*` gates that `check` runs); each remaining command is added by its build step (see `docs/BUILD-PLAN.md` and the Commands table in `CLAUDE.md`). CI should run unit tests without network or paid calls; integration tests against an ephemeral PostgreSQL instance; replay fixtures with frozen evidence; optional explicitly enabled provider smoke tests. Pin dependencies and retain a lockfile. Never commit source data with restricted rights or live secrets.
 
 ## 17. Implementation backlog and release gates
 

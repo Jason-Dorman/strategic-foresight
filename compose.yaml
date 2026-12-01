@@ -1,0 +1,37 @@
+# Local development services (S02). `make dev` starts these, then runs the API, worker and web app
+# as local processes. See README "Getting started".
+#
+# Values come from FORESIGHT_* variables in the environment or the git-ignored .env: the same
+# settings the API reads (src/foresight_engine/core/settings.py). The fallback defaults below must
+# equal the Settings defaults; tests/tooling/test_compose.py checks that they do.
+name: foresight-engine
+
+services:
+  db:
+    # PostgreSQL 17 (ADR-0002), pinned by digest so every clone runs the same server build.
+    # To upgrade: pull the new 17.x tag, then replace both the tag and the digest.
+    image: postgres:17.12-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    environment:
+      POSTGRES_DB: ${FORESIGHT_DATABASE_NAME:-foresight}
+      POSTGRES_USER: ${FORESIGHT_DATABASE_USER:-foresight}
+      # No default: a committed password would be a secret in source (CLAUDE.md invariant 11).
+      # `make dev` generates one into .env on first run.
+      POSTGRES_PASSWORD: ${FORESIGHT_DATABASE_PASSWORD:?FORESIGHT_DATABASE_PASSWORD must be set in .env (make dev generates one)}
+    ports:
+      # Loopback only: the database is never reachable from other machines.
+      - "127.0.0.1:${FORESIGHT_DATABASE_PORT:-55432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP, not the Unix socket: during first-time initialisation the image runs a temporary
+      # socket-only server, which must not count as healthy. $$ defers expansion to the container's
+      # shell, which has POSTGRES_USER and POSTGRES_DB.
+      test: ["CMD-SHELL", "pg_isready --host 127.0.0.1 --username \"$${POSTGRES_USER}\" --dbname \"$${POSTGRES_DB}\""]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  pgdata:

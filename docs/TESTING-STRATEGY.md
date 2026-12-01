@@ -26,7 +26,7 @@ flowchart BT
 | Integration | `make test` and CI | Container only | Never | `make test-integration` |
 | Acceptance | `make test` and CI | Container only | Never | included in `make test` |
 | Replay | `make test` and CI | Never | Never | included in `make test` |
-| Web unit | `make check` and CI | Never | Never | `pnpm test` (wrapped by make) |
+| Web unit | `make check` and CI | Never | Never | `make web-test` (Vitest; `make web-check` adds lint and typecheck) |
 | Provider smoke | Manual, opt-in through an environment flag | Yes | Possibly | `make smoke` (added in S06/S15) |
 | Tooling | `make test` and CI | Never | Never | included in `make test` |
 
@@ -39,6 +39,16 @@ violation is rejected and a valid control input is accepted. The tools covered a
 - `ruff`, for the complexity limit, the determinism bans and the UTC rule;
 - `git check-ignore`, for secrets and runtime data. It runs isolated from the developer's global git
   config.
+- `docker compose config`, for the properties of `compose.yaml` that matter for security: the
+  database is published on loopback only, its image is pinned by digest, and it has no default
+  password. It runs against an empty project directory with every `FORESIGHT_*` variable removed,
+  so the developer's `.env` can't leak in. It needs Docker, but no daemon and no network.
+- `tools/supervise.sh`, the process supervisor behind `make dev`. It runs as a session leader on
+  a real pseudo-terminal (util-linux `setsid --ctty`), so a Ctrl-C written to the terminal arrives
+  exactly as a keypress would. The supervised commands are dummy shells, some of which ignore
+  SIGTERM. The tests prove that nothing is left running after Ctrl-C, a second Ctrl-C, SIGTERM,
+  SIGHUP or a command's own exit. Teardown kills any recorded child, so a failing test leaves no
+  orphans.
 
 When a gate is added or changed, add or update its tooling test in the same change. The secret scan
 (gitleaks) needs a staged git change and a built hook, so it's verified by a manual drill recorded in
@@ -64,7 +74,10 @@ history on the weekly schedule and on manual dispatch.
    - aggregation probabilities staying within [0,1];
    - point-in-time eligibility, so no generated cutoff can return a later version.
 
-6. pytest (9.x) attaches its own log-capture handlers to *every* logger, including loggers with
+6. API tests drive the FastAPI app in process with `TestClient`, so no socket is opened. Readiness
+   is tested with stub `DependencyCheck`s. The PostgreSQL probe is unit-tested with an injected
+   `connect` function. Its run against a real database belongs to the S03 integration harness.
+7. pytest (9.x) attaches its own log-capture handlers to *every* logger, including loggers with
    `propagate = False`. To test formatting of deliberately broken records, call
    `JsonLogFormatter.format()` on a `logging.LogRecord` directly instead of logging through a
    logger.
