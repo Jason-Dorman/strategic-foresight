@@ -6,13 +6,16 @@ transaction: committing it is the caller's decision (central ingestion from S05)
 Observation and evidence versions are append-only. The ports have no update or delete, and
 the database refuses both even to code that bypasses these ports.
 
-Point-in-time retrieval (as-of queries with a cutoff and mode) is added in S04.
+Point-in-time retrieval is a separate, read-only port, :class:`PointInTimeObservations`, with
+one method per mode so that replay is never reached by accident (spec 10.3).
 """
 
 from collections.abc import Sequence
 from typing import Protocol
 from uuid import UUID
 
+from foresight_engine.core.timestamps import UtcDateTime
+from foresight_engine.evidence.point_in_time import AsOfObservations
 from foresight_engine.evidence.records import (
     EvidenceVersion,
     ObservationPeriod,
@@ -72,7 +75,29 @@ class ObservationRepository(Protocol):
         """Every stored version for one series and period, in ascending version order.
 
         This is the full history, regardless of availability. It is not a point-in-time
-        query: never use it to build forecast inputs (S04 adds those).
+        query: never use it to build forecast inputs. Use :class:`PointInTimeObservations`.
+        """
+        ...
+
+
+class PointInTimeObservations(Protocol):
+    """As-of views of a series: what was eligible at a cutoff (spec 5.3, 10.3).
+
+    Both methods select the latest eligible version of each period before looking at its
+    status, so tombstones suppress older versions, and they leave withdrawn periods out. The
+    rules are in :mod:`foresight_engine.evidence.point_in_time`. An unknown series gives an
+    empty result, the same as a series with nothing eligible yet.
+    """
+
+    def live(self, series_id: UUID, cutoff: UtcDateTime) -> AsOfObservations:
+        """The series as a live forecast at ``cutoff`` may see it. Tagged ``live``."""
+        ...
+
+    def historical_replay(self, series_id: UUID, cutoff: UtcDateTime) -> AsOfObservations:
+        """The series reconstructed for a replay at ``cutoff``. Tagged ``historical_replay``.
+
+        Admits verified archival versions ingested after ``cutoff``. Never use the result for
+        live forecasts or live metrics.
         """
         ...
 

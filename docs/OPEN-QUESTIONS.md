@@ -34,6 +34,8 @@ How it works:
 | Q-15 | Spec amendment policy | Process (from S00) | Answered |
 | Q-16 | Public visibility and container images | Q-07 / S22 | Deferred |
 | Q-17 | Defer `evidence.lineage_id` from S03 to S08 | S03, S08 | Answered |
+| Q-18 | Replay eligibility of versions ingested before the cutoff | S04 | Answered |
+| Q-19 | Confidence label for archival date-only vintages (ALFRED) | S06 | Answered |
 
 ---
 
@@ -254,3 +256,46 @@ empty forever, or force S08 into one particular design before anyone has worked 
 - **Answer (2026-12-01):** **Defer to S08**, as proposed. S03 ships without `lineage_id`. S08
   designs lineage storage together with clustering, and updates spec §10.2, DATA-MODEL.md and
   ADR-0005 in the same change.
+
+## Q-18 — Replay eligibility of versions ingested before the cutoff
+
+Spec §5.3 says: "For historical replay, later ingestion is permitted only if the exact version is
+verifiably available by T". Read literally, only versions ingested *after* the cutoff need
+`verified` availability, and versions the system already held at T follow the live rule. The
+build plan (S04: "It requires verified availability") and the glossary ("archived versions whose
+availability has been verified") read as if *every* replayed version must be `verified`.
+
+The two readings differ only for a version that was ingested by T, became available by T, and has
+`publisher_stated` or `conservative_estimate` availability. Live mode admits it. Under the strict
+reading, replay at the same T does not.
+
+- **Proposed default:** follow spec §5.3. Replay admits a version when `available_at <= T` and
+  either `ingested_at <= T` or `availability_confidence = 'verified'`. Replay at T is then live at T
+  plus verified archival versions ingested later, so it never sees less than live did.
+- **Need from PO:** the spec reading, or the strict reading (every replayed version `verified`).
+- **Answer (2026-12-01):** **The spec §5.3 reading**, as proposed. Replay admits a version when
+  `available_at <= T` and either `ingested_at <= T` or `availability_confidence = 'verified'`.
+  Implemented in S04 (`evidence/point_in_time.py`); the build plan's S04 scope and the glossary's
+  "Mode" entry are worded to match.
+
+## Q-19 — Confidence label for archival date-only vintages (ALFRED)
+
+ALFRED records each vintage by date only (`realtime_start`). S06 will store its availability as
+the conservative end of that day in the release time zone (spec §5.3). The current
+`AvailabilityConfidence` values describe two different things: `verified` means "from the
+publishing authority or an archival record", and `conservative_estimate` means "derived from
+coarser data, such as the end of day for a date-only release". An ALFRED vintage is both. The
+choice decides whether ALFRED versions ingested after a cutoff are usable in historical replay
+(Q-18): replay requires `verified` for those.
+
+- **Proposed default:** label archival vintage dates `verified`, with `time_precision = 'day'` and
+  the conservative end-of-day `available_at`. Precision is already recorded separately.
+  `conservative_estimate` stays for dates that come from neither the authority nor an archive.
+  S06 records this in its adapter docs and updates the `AvailabilityConfidence` docstrings.
+- **Need from PO:** confirm, or keep ALFRED vintages `conservative_estimate` (then replay can't use
+  ALFRED versions ingested after the cutoff).
+- **Answer (2026-12-01):** **`verified` with day precision**, as proposed. An archival vintage date
+  is `verified`, with `time_precision = 'day'` and the conservative end-of-day `available_at`.
+  `conservative_estimate` is for dates that come from neither the authority nor an archive. The
+  `AvailabilityConfidence` docstrings were updated in S04; S06 applies the rule in the ALFRED
+  adapter and its docs.

@@ -39,7 +39,7 @@ class SqlObservationRepository:
             )
             .order_by(ObservationRow.version)
         )
-        return [_observation_from(row) for row in self._session.scalars(query)]
+        return [observation_from_row(row) for row in self._session.scalars(query)]
 
 
 def _values(observation: ObservationVersion) -> dict[str, Any]:
@@ -56,7 +56,8 @@ def _values(observation: ObservationVersion) -> dict[str, Any]:
     }
 
 
-def _observation_from(row: ObservationRow) -> ObservationVersion:
+def observation_from_row(row: ObservationRow) -> ObservationVersion:
+    """The domain record stored in ``row``."""
     return ObservationVersion(
         id=row.id,
         series_id=row.series_id,

@@ -24,7 +24,7 @@ flowchart BT
 |---|---|---|---|---|
 | Unit | Every `make check` and CI | Never | Never | `make test-unit` |
 | Integration | `make test` and CI | Container only | Never | `make test-integration` |
-| Acceptance | `make test` and CI | Container only | Never | included in `make test` |
+| Acceptance | `make test` and CI | Container only | Never | included in `make test`; those that use the database also in `make test-integration` |
 | Replay | `make test` and CI | Never | Never | included in `make test` |
 | Web unit | `make check` and CI | Never | Never | `make web-test` (Vitest; `make web-check` adds lint and typecheck) |
 | Provider smoke | Manual, opt-in through an environment flag | Yes | Possibly | `make smoke` (added in S06/S15) |
@@ -86,7 +86,9 @@ history on the weekly schedule and on manual dispatch.
 
 ## Integration tests (ADR-0004)
 
-The harness is `tests/integration/conftest.py` and `tests/integration/_postgres.py`.
+The harness is `tests/integration/database_fixtures.py` and `tests/integration/_postgres.py`.
+The fixtures are a pytest plugin registered by `tests/conftest.py`, so acceptance tests share the
+same server and migrated database.
 
 - **Server:** one throwaway PostgreSQL container per session, started by `testcontainers` from the
   same pinned image as `compose.yaml`. Set `TEST_DATABASE_URL` (for example
@@ -102,7 +104,10 @@ The harness is `tests/integration/conftest.py` and `tests/integration/_postgres.
     going.
   - `empty_database` / `empty_engine` (per test): a fresh, empty database, for migration and
     CLI tests.
-- **Marker:** `tests/conftest.py` marks everything under `tests/integration` as `integration`.
+- **Marker:** `tests/conftest.py` marks everything under `tests/integration` as `integration`, and
+  also every test elsewhere that uses the `postgres_server` fixture, directly or through
+  `session`, `connection` and the like. Acceptance tests that use the database are therefore
+  selected by `make test-integration` too (`tests/acceptance/test_database_marker.py`).
 - **Failure, not skip:** without Docker or `TEST_DATABASE_URL` the integration tests error. A
   missing database never passes for green.
 - **Constraint tests** write rows with plain SQL (`tests/integration/persistence/_raw_rows.py`),
@@ -119,6 +124,14 @@ The harness is `tests/integration/conftest.py` and `tests/integration/_postgres.
   production evidence."
 - Valid domain records for tests come from the builders in `tests/synthetic.py`. Tests change one
   field at a time with keyword arguments or `dataclasses.replace`.
+- Point-in-time histories (S04) are built with `SyntheticHistory`, which numbers versions per
+  period, and the provenance builders `release_at` (timed release), `release_on` (date-only
+  release in a zone, conservative end of day) and `availability_unknown`.
+- Generated histories for property tests come from `tests/histories.py`. They use a small grid
+  of instants, so ties and cutoffs exactly on, or a microsecond before, a version's instants are
+  common. `tests/integration/persistence/test_point_in_time_observations.py` runs them through
+  PostgreSQL and compares the SQL with the reference rules (a differential test). Each
+  Hypothesis example runs in its own rolled-back savepoint.
 - Don't commit source data with restricted rights, or any real secret.
 - Recorded HTTP fixtures may contain public-domain data only, and have credentials stripped.
 
@@ -138,9 +151,9 @@ Update this table in the same change that adds or completes a test (rule 3 in CL
 | ID | Test | Built in | Test location | Status |
 |---|---|---|---|---|
 | A01 | Duplicate ingest | S05 | `tests/acceptance/test_a01_duplicate_ingest.py` | Not started |
-| A02 | Economic revision | S04 | `tests/acceptance/test_a02_economic_revision.py` | Not started |
-| A03 | Future information | S04 (observations), S14 (dossier) | `tests/acceptance/test_a03_future_information.py` | Not started |
-| A04 | Historical replay | S04, S14 | `tests/acceptance/test_a04_historical_replay.py` | Not started |
+| A02 | Economic revision | S04 | `tests/acceptance/test_a02_economic_revision.py` | Passing |
+| A03 | Future information | S04 (observations), S14 (dossier) | `tests/acceptance/test_a03_future_information.py` | Partial (S04): observation half passing |
+| A04 | Historical replay | S04, S14 | `tests/acceptance/test_a04_historical_replay.py` | Partial (S04): observation half passing |
 | A05 | Source lineage | S08 | `tests/acceptance/test_a05_source_lineage.py` | Not started |
 | A06 | Question integrity | S13 | `tests/acceptance/test_a06_question_integrity.py` | Not started |
 | A07 | Probability and citation validation | S16 | `tests/acceptance/test_a07_probability_citation_validation.py` | Not started |
@@ -160,6 +173,6 @@ Update this table in the same change that adds or completes a test (rule 3 in CL
 | A21 | Simulation constraints | P3 | — | Not planned |
 | A22 | Scenario labelling | P2/P3 | — | Not planned |
 | A23 | Thesis falsification | P2 | — | Not planned |
-| A24 | Withdrawal and date precision | S04 | `tests/acceptance/test_a24_withdrawal_date_precision.py` | Not started |
+| A24 | Withdrawal and date precision | S04 | `tests/acceptance/test_a24_withdrawal_date_precision.py` | Passing |
 
 A test that spans several steps is marked `Partial (Sxx)` until its last part is in place.

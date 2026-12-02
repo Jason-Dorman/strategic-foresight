@@ -280,8 +280,10 @@ exist. Targets marked *planned* are added in the step shown. All Python tools ru
 - **Running lint-imports:** the custom contracts are in `tools/import_contracts.py`. `lint-imports`
   must run from the repository root.
 - **Ruff and Markdown:** ruff skips `*.md`. Code snippets in the docs are illustrative.
-- **Integration tests** (`tests/integration/`, auto-marked `integration`) run against real
-  PostgreSQL. By default that's a testcontainers container from the image pinned in `compose.yaml`;
+- **Integration tests** (`tests/integration/`, plus any test that uses the database fixtures, all
+  auto-marked `integration`) run against real PostgreSQL. The fixtures are a plugin,
+  `tests/integration/database_fixtures.py`, registered in `tests/conftest.py`, so acceptance tests
+  in `tests/acceptance/` can use them. By default that's a testcontainers container from the image pinned in `compose.yaml`;
   set `TEST_DATABASE_URL` to use another server. They fail rather than skip without one. Each test
   runs in a rolled-back transaction (`connection` / `session` fixtures). Constraint tests write
   rows with plain SQL, so they prove the database itself refuses bad values.

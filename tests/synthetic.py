@@ -5,7 +5,7 @@ change one field at a time with ``dataclasses.replace`` or the keyword arguments
 """
 
 import hashlib
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from foresight_engine.core.audit import AuditEvent
 from foresight_engine.core.digests import Sha256Digest, as_sha256
+from foresight_engine.core.ids import IdGenerator
 from foresight_engine.core.timestamps import (
     AvailabilityConfidence,
     TimePrecision,
@@ -95,11 +96,14 @@ def a_series(series_id: UUID, source_id: UUID, upstream_key: str = "syn-SERIES")
 
 
 def a_provenance() -> TimeProvenance:
-    """Provenance of a date-only release, made available at a conservative end of day."""
+    """Provenance of an authority's date-only release, available at the conservative end of day.
+
+    ``verified``: the date comes from the publishing authority (PO decision Q-19).
+    """
     return TimeProvenance(
         ingested_at=INGESTED_AT,
         available_at=AVAILABLE_AT,
-        availability_confidence=AvailabilityConfidence.CONSERVATIVE_ESTIMATE,
+        availability_confidence=AvailabilityConfidence.VERIFIED,
         published_at=None,
         vintage_at=AVAILABLE_AT,
         original_timestamp_text=RELEASE_DATE.isoformat(),
@@ -165,3 +169,103 @@ def an_audit_event(
         before_version_id=None,
         after_version_id=None,
     )
+
+
+# --- Point-in-time histories (S04): revisions, withdrawals, date-only releases, time zones ---
+
+
+def release_at(
+    available_at: UtcDateTime,
+    *,
+    ingested_at: UtcDateTime | None = None,
+    confidence: AvailabilityConfidence = AvailabilityConfidence.PUBLISHER_STATED,
+) -> TimeProvenance:
+    """A release timed to the second, ingested at ``ingested_at`` (default: the same instant)."""
+    return TimeProvenance(
+        ingested_at=available_at if ingested_at is None else ingested_at,
+        available_at=available_at,
+        availability_confidence=confidence,
+        published_at=available_at,
+        vintage_at=available_at,
+        original_timestamp_text=available_at.isoformat(),
+        time_precision=TimePrecision.SECOND,
+    )
+
+
+def release_on(
+    release_date: date,
+    *,
+    ingested_at: UtcDateTime,
+    zone: ZoneInfo = NEW_YORK,
+    confidence: AvailabilityConfidence = AvailabilityConfidence.VERIFIED,
+) -> TimeProvenance:
+    """A release known only by its local date, available at the conservative end of that day.
+
+    The default confidence is ``verified``, as for an archival vintage date (PO decision Q-19).
+    """
+    available_at = available_at_for_release_date(release_date, zone)
+    return TimeProvenance(
+        ingested_at=ingested_at,
+        available_at=available_at,
+        availability_confidence=confidence,
+        vintage_at=available_at,
+        original_timestamp_text=release_date.isoformat(),
+        time_precision=TimePrecision.DAY,
+        source_timezone=zone,
+    )
+
+
+def availability_unknown(ingested_at: UtcDateTime) -> TimeProvenance:
+    """An item whose public availability could not be established (null ``available_at``)."""
+    return TimeProvenance(ingested_at=ingested_at)
+
+
+@dataclass
+class SyntheticHistory:
+    """Successive versions of one series' periods, numbered per period in the order built.
+
+    Tests append :attr:`versions` to a repository, or pass them to the reference selection.
+    """
+
+    series_id: UUID
+    ids: IdGenerator
+    versions: list[ObservationVersion] = field(default_factory=list)
+
+    def value(
+        self, provenance: TimeProvenance, value: str, period: ObservationPeriod = MARCH_2026
+    ) -> ObservationVersion:
+        """A version that reports ``value`` for ``period``: a first release or a revision."""
+        return self._add(period, ObservationStatus.VALID, Decimal(value), provenance)
+
+    def missing(
+        self, provenance: TimeProvenance, period: ObservationPeriod = MARCH_2026
+    ) -> ObservationVersion:
+        """A version that reports ``period`` without a value."""
+        return self._add(period, ObservationStatus.MISSING, None, provenance)
+
+    def withdrawal(
+        self, provenance: TimeProvenance, period: ObservationPeriod = MARCH_2026
+    ) -> ObservationVersion:
+        """A tombstone for ``period``."""
+        return self._add(period, ObservationStatus.WITHDRAWN, None, provenance)
+
+    def _add(
+        self,
+        period: ObservationPeriod,
+        status: ObservationStatus,
+        value: Decimal | None,
+        provenance: TimeProvenance,
+    ) -> ObservationVersion:
+        version = 1 + sum(1 for stored in self.versions if stored.period == period)
+        observation = ObservationVersion(
+            id=self.ids.new_id(),
+            series_id=self.series_id,
+            period=period,
+            version=version,
+            status=status,
+            value=value,
+            unit="index",
+            provenance=provenance,
+        )
+        self.versions.append(observation)
+        return observation

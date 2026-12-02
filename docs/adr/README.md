@@ -33,6 +33,7 @@ and links to the ADR.
 | [0003](0003-postgres-job-queue.md) | PostgreSQL-backed durable job queue | Accepted (spec §4.2, §12) |
 | [0004](0004-integration-tests-on-real-postgres.md) | Integration tests run on real PostgreSQL | Accepted (S03) |
 | [0005](0005-versioned-append-only-records.md) | Versioned, append-only observations, evidence and audit events | Accepted (S03) |
+| [0006](0006-point-in-time-observation-retrieval.md) | Point-in-time observation retrieval | Accepted (S04, Q-18, Q-19) |
 
 ## Template
 
