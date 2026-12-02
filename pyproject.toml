@@ -5,10 +5,12 @@ description = "Private research platform for point-in-time evidence, auditable p
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "alembic>=1.20.1",
     "fastapi>=0.165.0",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
+    "sqlalchemy>=2.1.9",
     "tzdata>=2026.6",
     "uvicorn>=0.55.0",
 ]
@@ -16,6 +18,7 @@ dependencies = [
 [project.scripts]
 foresight-api = "foresight_engine.entrypoints.api.main:main"
 foresight-worker = "foresight_engine.entrypoints.worker.main:main"
+foresight-migrate = "foresight_engine.entrypoints.cli.migrate:main"
 
 [build-system]
 requires = ["uv_build>=0.12.17,<0.13.0"]
@@ -130,6 +133,9 @@ ban-relative-imports = "all"
 # Generates the local database password into the git-ignored .env (make dev): security code
 # that genuinely needs the secrets module.
 "tools/local_env.py" = ["TID251"]
+# Random tokens for the integration harness (throwaway container password, scratch-database
+# run id). One function; every other test module stays under the bans.
+"tests/integration/_tokens.py" = ["TID251"]
 "tests/tooling/**" = [
     "S603",     # tooling tests run the project's own dev tools with fixed arguments
     "TID251",   # ...which needs subprocess; these tests never read the clock or use randomness
@@ -243,4 +249,5 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
+    "testcontainers>=4.15.0",
 ]

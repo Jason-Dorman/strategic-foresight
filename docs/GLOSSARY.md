@@ -17,8 +17,15 @@ same change.
 | Claim | A statement extracted from evidence. It has a kind (direct observation, reported claim, interpretation or opinion), a polarity and a subject. | `Claim` / `claims` |
 | Event | Something that happened in the world (`event_time`). It is distinct from the evidence that reports it. | `event_time` |
 | Source lineage | A cluster of items that derive from one underlying original, such as syndicated copies. A lineage counts once for corroboration. | `lineage_id` |
-| Quarantine | Where invalid or disallowed fetched items are held, with a reason. Quarantined items are never used. | `status = 'quarantined'` |
+| Quarantine | Where invalid or disallowed fetched items are held, with a reason. Quarantined items are never used. | Storage decided in S05. It is not an evidence or observation status: a quarantined item may not satisfy their constraints. |
 | Tombstone | A version marking a withdrawal or deletion. It suppresses earlier versions in as-of queries without rewriting history. | `status = 'withdrawn'` |
+| Version | One stored state of an observation item (series and period) or an evidence item (source and upstream id). Numbered from 1 in storage order; a revision, correction or withdrawal is a new version. The (item, version) pair is unique. Not the publication order: as-of queries order by availability and vintage. | `version`; `ObservationVersion`, `EvidenceVersion` |
+| Missing value | A period the source reported without a value. Stored as `status = 'missing'` with a null value, never as zero. | `ObservationStatus.MISSING` |
+| Source policy | A source's license, retention level (`metadata_only`, `excerpts`, `full_content`), and whether export and transmission to a model provider are allowed. | `SourcePolicy` |
+| Trust tier | How directly a source speaks for its information: `primary` (the producing authority), `secondary` (established outlet reporting it), `tertiary` (anything else). Describes the source, not the truth of an item. | `TrustTier` |
+| Cadence | How often a source publishes, or how far apart a series' periods are: `intraday` … `annual`, or `irregular`. | `Cadence` |
+| Allowed transforms | The transforms detectors may apply to a series beyond its level: `difference`, `percent_change`, `log_change`. | `Series.allowed_transforms` |
+| Content hash | SHA-256 of an item's canonical content, stored as 64 lowercase hexadecimal characters. Stored with each evidence version but not unique. | `content_hash`, `Sha256Digest` |
 | Snapshot | The raw, permitted copy of fetched content, content-addressed and immutable. | `snapshot_uri` |
 | Domain pack | Topic-specific configuration: sources, series, taxonomies, question templates, baseline policies, resolution authorities. | `domain_packs/<name>` |
 
@@ -34,6 +41,7 @@ same change.
 | Time precision | The granularity of a timestamp: instant, minute, day, month and so on. A date-only release is treated as available at the conservative end of that day in the source's timezone. |
 | Cutoff / `as_of` (T) | The instant a forecast or query is evaluated at. Live eligibility requires `available_at <= T` and `ingested_at <= T`. |
 | Mode | `live` means prospective and contemporaneous. `historical_replay` means a reconstruction using archived versions whose availability has been verified. Replay results are kept out of live metrics and labelled as possibly contaminated. |
+| Time provenance | The time facts stored with each observation and evidence version: `ingested_at`, `available_at` with its confidence, `published_at`, `vintage_at`, and the source's original timestamp text with its precision and zone. Code type: `TimeProvenance`. |
 | `UtcDateTime` | The code type for an instant: a timezone-aware `datetime` in UTC, built with `as_utc()`. Pydantic models use `UtcDateTimeField`. Naive datetimes are rejected (`NaiveDatetimeError`). So are local times skipped by a daylight-saving transition (`NonexistentLocalTimeError`), because they denote no instant. So are instants outside the representable range (`InstantOutOfRangeError`). All three are `InvalidInstantError`s. An ambiguous fall-back time is resolved by its explicit `fold`. |
 | Conservative end of day | `available_at_for_release_date(date, zone)`: the last instant whose local date is the release date. Where clocks fall back at midnight, it is the later of the repeated instants. Where clocks spring forward over midnight, it is the instant just before the transition. A date the zone skipped entirely (e.g. Samoa, 2011-12-30) raises `NonexistentLocalTimeError`. |
 | `TimePrecision` | The persisted granularity of a timestamp: `second`, `minute`, `hour`, `day`, `month`, `quarter` or `year`. |
@@ -86,6 +94,10 @@ same change.
 | Ports (core) | `Clock` (wall-clock UTC instants), `MonotonicClock` (elapsed time), `IdGenerator` (UUIDs) and `RandomSource` (seeded pseudo-randomness). Domain code receives these by injection. System implementations live in `core/system.py`. Deterministic ones (`FixedClock`, `ManualMonotonicClock`, `SequentialIdGenerator`, `SeededRandomSource`) serve tests and replay. |
 | Domain error | An expected, operator-meaningful failure that carries one spec §11 `ErrorCode`, e.g. `QuestionClosedError` → `QUESTION_CLOSED`. |
 | Job run | A durable queued unit of work, with a lease, attempts and an idempotency key (ADR-0003). |
+| Audit event | An append-only record of one action on one object: actor, action, object, before and after version ids, time. Appended through the `AuditLog` port. |
+| Append-only table | A table whose rows are never updated or deleted. A database trigger refuses `UPDATE`, `DELETE` and `TRUNCATE` (ADR-0005). |
+| Duplicate record | `DuplicateRecordError`: a write refused because a record with the same id or version identity is already stored. The caller's transaction stays usable. |
+| Migration | An Alembic revision, the only way the schema changes. Applied with `make migrate` (`foresight-migrate`). |
 | Dead letter | A job that ran out of retries. Replaying it is a manual, audited action. |
 | Kill switch | A global configuration flag that stops all network and model jobs. |
 | Liveness | The process is running and answering HTTP (`GET /health/live`). It depends on nothing else. |

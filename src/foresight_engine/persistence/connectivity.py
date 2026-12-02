@@ -25,6 +25,7 @@ from typing import Protocol
 import psycopg
 
 from foresight_engine.core.settings import Settings
+from foresight_engine.persistence.database import configured_password
 
 _logger = logging.getLogger(__name__)
 
@@ -50,12 +51,8 @@ class PostgresConnectivityCheck:
         self._connect = connect
 
     def is_available(self) -> bool:
-        password = self._settings.database_password
-        secret = "" if password is None else password.get_secret_value()
-        if not secret:
-            # Never connect without the configured password: given none (or an empty one),
-            # libpq falls back to PGPASSWORD or ~/.pgpass, credentials the application was
-            # never given.
+        secret = configured_password(self._settings)
+        if secret is None:
             _logger.warning(
                 "database readiness check failed",
                 extra={

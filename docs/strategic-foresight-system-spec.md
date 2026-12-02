@@ -570,6 +570,8 @@ Use UUID primary keys, `timestamptz`, PostgreSQL foreign keys and explicit migra
 | `audit_events` | actor, action, object, before/after version IDs, time | Append-only, access-controlled |
 | `briefs` | cutoff, generated_at, source job, sections, status | Unique daily edition/version; frozen references |
 
+As implemented from S03 ([ADR-0005](adr/0005-versioned-append-only-records.md); tables and constraints in [DATA-MODEL.md](DATA-MODEL.md)): observation and evidence versions are numbered per item, and the version-aware unique key is (series and period, or source and upstream ID) plus `version`. Content hashes are stored but are not unique, so a withdrawn item can be republished unchanged. `observations`, `evidence` and `audit_events` are append-only, enforced by a statement-level trigger that refuses `UPDATE`, `DELETE` and `TRUNCATE`. A missing observation value is `status = 'missing'` with a null value. An observation period is a pair of calendar dates, distinct from its release instants. `evidence.lineage_id` arrives with S08, which decides how lineage relates to immutable evidence rows (PO decision [Q-17](OPEN-QUESTIONS.md#q-17--defer-evidencelineage_id-from-s03-to-s08)).
+
 Forecast probability and timestamp fields are typed columns. Questions and forecasts never reference mutable document text alone; use versioned IDs. Record unsuccessful model calls and ingestion gaps in separate attempt/job records so coverage and failures are measurable. Use a transaction for revision, dossier and candidates; publish only after commit. Retain evidence metadata after permitted content expires; mark citation content unavailable instead of reconstructing it.
 
 ### 10.3 Example point-in-time query
@@ -874,7 +876,7 @@ make daily         # execute daily pipeline against configured sources
 make evaluate      # score eligible verified resolutions
 ```
 
-`setup`, `check`, `test` and `dev` exist (plus `dev-down`, which stops the local database, and the `web-*` gates that `check` runs); each remaining command is added by its build step (see `docs/BUILD-PLAN.md` and the Commands table in `CLAUDE.md`). CI should run unit tests without network or paid calls; integration tests against an ephemeral PostgreSQL instance; replay fixtures with frozen evidence; optional explicitly enabled provider smoke tests. Pin dependencies and retain a lockfile. Never commit source data with restricted rights or live secrets.
+`setup`, `check`, `test`, `dev` and `migrate` exist (plus `dev-down`, which stops the local database, and the `web-*` gates that `check` runs); `dev` applies migrations once the database is healthy, and `migrate` runs `foresight-migrate upgrade head` against the configured database. Each remaining command is added by its build step (see `docs/BUILD-PLAN.md` and the Commands table in `CLAUDE.md`). CI should run unit tests without network or paid calls; integration tests against an ephemeral PostgreSQL instance (a testcontainers container from the same pinned image as `compose.yaml`, [ADR-0004](adr/0004-integration-tests-on-real-postgres.md)); replay fixtures with frozen evidence; optional explicitly enabled provider smoke tests. Pin dependencies and retain a lockfile. Never commit source data with restricted rights or live secrets.
 
 ## 17. Implementation backlog and release gates
 

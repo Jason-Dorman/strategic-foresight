@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from foresight_engine.core.settings import Settings
+from tests.integration._postgres import POSTGRES_IMAGE
 from tests.tooling._tools import run_compose_config
 
 pytestmark = pytest.mark.tooling
@@ -88,3 +89,11 @@ def test_compose_fallbacks_equal_the_settings_defaults(tmp_path: Path) -> None:
     assert service["environment"]["POSTGRES_USER"] == _default("database_user")
     assert service["ports"][0]["published"] == str(_default("database_port"))
     assert service["ports"][0]["host_ip"] == _default("database_host")
+
+
+def test_integration_tests_run_the_same_postgres_image_as_make_dev(tmp_path: Path) -> None:
+    # The harness pins its own copy (tests/integration/_postgres.py); when compose.yaml's
+    # image is upgraded, this fails until the harness follows.
+    image = _database_service(tmp_path, _PASSWORD)["image"]
+
+    assert image == POSTGRES_IMAGE

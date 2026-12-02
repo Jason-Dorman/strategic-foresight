@@ -230,12 +230,12 @@ exist. Targets marked *planned* are added in the step shown. All Python tools ru
 | `make typecheck` | `mypy --strict` over `src`, `tests` and `tools` | S00 ✅ |
 | `make test` | Whole pytest suite | S00 ✅ |
 | `make test-unit` | `tests/unit` only. Passes when the folder is empty. | S00 ✅ |
-| `make test-integration` | Tests marked `integration` (real PostgreSQL). Passes when none exist. | S00 ✅ (tests from S03) |
+| `make test-integration` | Tests marked `integration`: a throwaway PostgreSQL container via testcontainers, or the server in `TEST_DATABASE_URL` (ADR-0004). Needs Docker otherwise. | S00 ✅ (tests from S03) |
 | `make web-check` | Web gates: `web-lint` (ESLint, no warnings), `web-typecheck` (strict TypeScript), `web-test` (Vitest). Each runs `web-deps` first. | S02 ✅ |
 | `make web-deps` | `pnpm install --frozen-lockfile` for `apps/web`, including the Node 24 runtime pinned in its `package.json` | S02 ✅ |
-| `make dev` | Generate `.env` if missing, start PostgreSQL (compose), then run the API, worker and web app locally. Ctrl-C stops them. | S02 ✅ |
+| `make dev` | Generate `.env` if missing, start PostgreSQL (compose), apply migrations, then run the API, worker and web app locally. Ctrl-C stops them. | S02 ✅ (migrations from S03) |
 | `make dev-down` | Stop the PostgreSQL container. Its data volume is kept. | S02 ✅ |
-| `make migrate` | Apply Alembic migrations | planned: S03 |
+| `make migrate` | Apply Alembic migrations to the configured database (`foresight-migrate upgrade head`). `foresight-migrate` takes any Alembic command, e.g. `check` or `revision --autogenerate --rev-id NNNN -m "..."`. | S03 ✅ |
 | `make ingest` | Sync configured sources | planned: S06 (synchronous), S09 (enqueued) |
 | `make openapi` | Regenerate `docs/api/openapi.json` and the web client | planned: S07 |
 | `make seed-demo` | Seed clearly marked synthetic fixtures | planned: S11 |
@@ -259,8 +259,9 @@ exist. Targets marked *planned* are added in the step shown. All Python tools ru
   persistence or entrypoints.
 
   Inject the core ports instead. The one module that implements a port gets a `per-file-ignores`
-  entry for `TID251`. So do security code that genuinely needs `secrets` and the HTTP adapter's TLS
-  setup. Nothing else does.
+  entry for `TID251`. So do security code that genuinely needs `secrets`, the HTTP adapter's TLS
+  setup, and the integration harness's one-function token module (`tests/integration/_tokens.py`).
+  Nothing else does, and inline `noqa: TID251` isn't used.
 
   A ban by name can't catch everything, for example `pd.Timestamp("now")` or `.rvs()` without a
   `random_state`. Code review must catch those.
@@ -279,6 +280,15 @@ exist. Targets marked *planned* are added in the step shown. All Python tools ru
 - **Running lint-imports:** the custom contracts are in `tools/import_contracts.py`. `lint-imports`
   must run from the repository root.
 - **Ruff and Markdown:** ruff skips `*.md`. Code snippets in the docs are illustrative.
+- **Integration tests** (`tests/integration/`, auto-marked `integration`) run against real
+  PostgreSQL. By default that's a testcontainers container from the image pinned in `compose.yaml`;
+  set `TEST_DATABASE_URL` to use another server. They fail rather than skip without one. Each test
+  runs in a rolled-back transaction (`connection` / `session` fixtures). Constraint tests write
+  rows with plain SQL, so they prove the database itself refuses bad values.
+- **Migrations:** author them with `uv run foresight-migrate revision --autogenerate --rev-id NNNN
+  -m "..."`, then add check constraints and triggers by hand, because autogenerate can't see them.
+  The drift tests in `tests/integration/persistence/test_migrations.py` compare the migrated schema
+  with `persistence/schema.py`, including every constraint and index definition.
 - **Tooling tests:** `tests/tooling/` proves each gate rejects what it should. When you add or change
   a gate, add a tooling test for it. `tests/tooling/test_compose.py` runs `docker compose config`,
   which needs Docker but no daemon or network. `tests/tooling/test_supervise.py` drives
