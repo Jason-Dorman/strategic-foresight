@@ -27,7 +27,7 @@ Status values: `Not started` · `In progress` · `In review` (code review runnin
 | S00 | Repository bootstrap and quality gates | FND-01 (part) | Done |
 | S01 | Core contracts: time, clock, IDs, config, errors, logging | FND-01 (part) | Done |
 | S02 | Local runtime skeleton (DB, API health, worker, web) | FND-01 | Done |
-| S03 | Schema foundation and integration-test harness | FND-02 | Not started |
+| S03 | Schema foundation and integration-test harness | FND-02 | Done |
 | S04 | Point-in-time observation retrieval | FND-02, FND-03 (part) | Not started |
 | S05 | Ingestion framework (adapter contract, central ingestion, quarantine, snapshots) | FND-02, FND-03 (part) | Not started |
 | S06 | FRED/ALFRED adapter and `macro_us` series pack | FND-03 | Not started |
@@ -722,6 +722,139 @@ Add one entry per completed step, newest first.
 - Docs updated: <list>
 - Assumptions / limitations / follow-ups: <list, with OPEN-QUESTIONS ids if any>
 ```
+
+### S03 — Schema foundation and integration-test harness — 2026-12-01
+
+- **Suggested commit message:** `feat(persistence): S03 versioned append-only schema, repositories and PostgreSQL integration harness`
+- **Spec sections updated:**
+  - §10.2: the versioning model as implemented, the append-only triggers, missing values, and
+    the `lineage_id` deferral (Q-17)
+  - §16: `make migrate` exists, `make dev` applies migrations, integration tests use
+    testcontainers (ADR-0004)
+- **Acceptance:** all criteria met; `make check` passes with 633 Python tests (166 of them
+  integration) and the web gates.
+  - Migrations apply to an empty database: `test_migrations_apply_to_an_empty_database`. A full
+    downgrade and re-upgrade works too. Live check: `make migrate` against the local dev database
+    applied `0001`, a second run was a no-op, and `foresight-migrate check` found no drift.
+  - The drift check is empty. Alembic's `compare_metadata` finds no difference. PostgreSQL's own
+    constraint and index definitions also match a database built from the models, so check
+    constraints and partial indexes are compared, which autogenerate can't do. Both checks were
+    shown to fail when the models were deliberately broken.
+  - Observation versions can't be overwritten: `UPDATE`, `DELETE` and `TRUNCATE` are refused on
+    `observations` (`test_append_only.py`).
+  - A duplicate source/version identity is rejected, as `DuplicateRecordError`, and the
+    transaction stays usable. This holds for observations, evidence, source keys and series keys.
+  - Audit events are append-only: the trigger refuses `UPDATE`, `DELETE` and `TRUNCATE`.
+  - S02 follow-up: `PostgresConnectivityCheck` against real PostgreSQL reports a valid database
+    available, and wrong credentials, a missing database and a closed port unavailable.
+  - Spec acceptance tests A01–A24: none belong to S03. The schema supports A01, A02 and A24
+    (S04/S05).
+- **Code review, round 1 (`/code-review high`):** 10 findings; 10 fixed, 2 of them in part.
+  1. `timestamptz` accepted `±infinity`, and `'-infinity'` passes every cutoff. Fixed with
+     `isfinite` checks on every instant column.
+  2. The synthetic date-only release was available mid-day, not at the conservative end of day.
+  3. Migration 0001's constraint names followed the live models' naming convention.
+  4. Ports leaked SQLAlchemy errors, which the docstrings didn't say. Partly fixed: docstrings now
+     state that only duplicates are translated, and other faults propagate. *Not changed:*
+     translating constraint, FK and naive-datetime errors into domain errors. They are programming
+     faults by design (CLAUDE.md "Errors").
+  5. Zone names weren't validated as IANA names. Partly fixed: records now require a loadable
+     IANA name. *Not changed:* a database-side IANA check. A check constraint can't consult the
+     time zone database, and PostgreSQL's copy can differ from Python's `tzdata`. A bad name
+     written by raw SQL fails loudly on read.
+  6. The migrated-database fixture leaked a scratch database when a migration failed.
+  7. `TEST_DATABASE_URL` query parameters were silently dropped. They are now refused.
+  8. Deferring `lineage_id` is a spec deviation, so it needed the PO. Asked as Q-17 and answered
+     (defer to S08).
+  9. The password guard was duplicated in `connectivity.py` and `database.py`. It is now
+     `configured_password()`.
+  10. The TID251 exemption for the harness covered the whole file.
+- **Code review, round 2 (fixes only):** 6 findings; 6 fixed.
+  1. The migration's index names could still follow the live convention through
+     `op.create_index`. Indexes now live on the frozen tables. The regression test now uses a
+     convention that rewrites every name and also compares indexes, and it was shown to fail
+     without the fix.
+  2. Scratch database names could collide across CI containers sharing a PID. They now carry a
+     random run id.
+  3. The zone check accepted invented keys; the key must now load.
+  4. The infinity test missed six columns. A guard test now proves every `UtcTimestamp` column is
+     covered.
+  5. The inline `noqa: TID251` conflicted with the per-file-ignores rule. Token generation is now
+     a one-function module with its own entry, and CLAUDE.md is updated.
+  6. The docstring now mentions validation errors raised on read.
+
+  No third round: the round-2 fixes are small and local, and each has a regression test.
+- **Security review:** n/a for this step. Choices that matter for security:
+  - no secrets in migrations or fixtures;
+  - the throwaway container gets a random password, hidden from `repr`;
+  - `TEST_DATABASE_URL` errors never echo the URL;
+  - the engine refuses to connect without a configured password, so libpq never falls back to
+    `PGPASSWORD`;
+  - URL columns only accept `http(s)`.
+- **Engineering-principles checklist:**
+  - *Single responsibility:*
+    - domain records and their validation: `evidence/records.py`;
+    - ports: `evidence/repositories.py` and `core/audit.py`;
+    - schema: `persistence/schema.py`;
+    - UTC column type: `persistence/types.py`;
+    - engine and URL: `persistence/database.py`;
+    - one repository per table, with shared insert and provenance mapping helpers;
+    - CLI composition: `entrypoints/cli/migrate.py`.
+  - *Placement and coupling:*
+    - Ports live in the owning domain module (`evidence`) or in `core` (audit), and the
+      implementations in `persistence`.
+    - Rows never leave `persistence`.
+    - The migration environment reads no settings: the caller injects the connection.
+    - The import contracts are kept.
+  - *Testability:* deterministic ids (`SequentialIdGenerator`), fixed instants, rolled-back
+    transactions and raw-SQL constraint tests.
+  - *Smells:* the shared time columns were a data clump, so they became the `TimeProvenance` value
+    object and the `_TimeProvenanceColumns` declaration mixin (SQLAlchemy's column-reuse idiom; it
+    has no behaviour). The duplicated password guard was removed. The repeated value lists in
+    migration 0001 are deliberate: a revision is a snapshot. Integration tests keep it in step.
+  - *What could break:*
+    - `make check` now starts a PostgreSQL container and pulls testcontainers' Ryuk image, so it
+      needs Docker and the images.
+    - `make dev` now runs migrations before starting the processes.
+- **Docs updated:**
+  - DATA-MODEL (everything implemented)
+  - ADR-0004 → Accepted
+  - new ADR-0005 (versioned append-only records) and the ADR index
+  - spec §10.2 and §16
+  - OPEN-QUESTIONS (Q-17)
+  - TESTING-STRATEGY (integration-harness section, fixture builders, rule 6)
+  - GLOSSARY (version, missing value, source policy, trust tier, cadence, allowed transforms,
+    content hash, time provenance, audit event, append-only table, duplicate record, migration;
+    quarantine)
+  - README (status, commands, `make dev`, schema and migrations, `TEST_DATABASE_URL`)
+  - CLAUDE.md (commands, integration-test, migration and TID251 notes)
+  - `.env.example` (`TEST_DATABASE_URL`)
+  - Makefile and `tools/dev.sh`
+- **New runtime dependencies:**
+  - `sqlalchemy` 2.1.9 and `alembic` 1.20.1 (ADR-0002). Alembic brings `mako` and `markupsafe`.
+- **New dev dependencies:**
+  - `testcontainers` 4.15.0 (ADR-0002 and ADR-0004). It brings `docker`, `requests`, `urllib3`,
+    `wrapt` and `python-dotenv`. At run time it starts the `testcontainers/ryuk` reaper container.
+- **Decisions made inside agreed scope, flagged for the PO:**
+  - Version identity is (item, `version`), not content, and append-only is enforced by
+    statement-level triggers (ADR-0005).
+  - Observation periods are calendar dates, inclusive.
+  - Enumerations are text columns with checks, not PostgreSQL enum types.
+  - Source policy is typed columns (`license`, `retention_policy`, `export_allowed`,
+    `provider_transmission_allowed`).
+  - Trust tiers are `primary`, `secondary` and `tertiary`.
+  - Quarantine is not an evidence status; S05 decides where it lives.
+  - `make dev` applies migrations.
+  - `foresight-migrate` passes every Alembic command through.
+- **Limitations and follow-ups:**
+  - The application connects as the database owner, a superuser locally, which can disable
+    triggers. Separate migration and application roles wait on the deployment decision (Q-07).
+  - S05 must deduplicate re-fetched versions; the database guarantees identity, not content
+    uniqueness.
+  - S08 adds `lineage_id` (Q-17).
+  - PostgreSQL has no negative zero, so `-0` reads back as `0` (an equal value).
+  - testcontainers publishes the throwaway container on every interface, with a random password,
+    for the duration of the test session.
 
 ### S02 — Local runtime skeleton — 2026-12-01
 

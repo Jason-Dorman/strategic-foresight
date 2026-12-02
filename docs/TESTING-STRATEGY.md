@@ -42,7 +42,8 @@ violation is rejected and a valid control input is accepted. The tools covered a
 - `docker compose config`, for the properties of `compose.yaml` that matter for security: the
   database is published on loopback only, its image is pinned by digest, and it has no default
   password. It runs against an empty project directory with every `FORESIGHT_*` variable removed,
-  so the developer's `.env` can't leak in. It needs Docker, but no daemon and no network.
+  so the developer's `.env` can't leak in. It needs Docker, but no daemon and no network. It also
+  checks that the integration harness runs the same PostgreSQL image.
 - `tools/supervise.sh`, the process supervisor behind `make dev`. It runs as a session leader on
   a real pseudo-terminal (util-linux `setsid --ctty`), so a Ctrl-C written to the terminal arrives
   exactly as a keypress would. The supervised commands are dummy shells, some of which ignore
@@ -76,17 +77,48 @@ history on the weekly schedule and on manual dispatch.
 
 6. API tests drive the FastAPI app in process with `TestClient`, so no socket is opened. Readiness
    is tested with stub `DependencyCheck`s. The PostgreSQL probe is unit-tested with an injected
-   `connect` function. Its run against a real database belongs to the S03 integration harness.
+   `connect` function, and integration-tested against the real server
+   (`tests/integration/persistence/test_postgres_connectivity.py`).
 7. pytest (9.x) attaches its own log-capture handlers to *every* logger, including loggers with
    `propagate = False`. To test formatting of deliberately broken records, call
    `JsonLogFormatter.format()` on a `logging.LogRecord` directly instead of logging through a
    logger.
+
+## Integration tests (ADR-0004)
+
+The harness is `tests/integration/conftest.py` and `tests/integration/_postgres.py`.
+
+- **Server:** one throwaway PostgreSQL container per session, started by `testcontainers` from the
+  same pinned image as `compose.yaml`. Set `TEST_DATABASE_URL` (for example
+  `postgresql://user:password@host:5432/postgres`) to use an existing server instead. Its account
+  needs `CREATEDB`, and its own database is never touched. Query parameters such as a socket
+  `host` or `sslmode` are refused rather than silently dropped.
+- **Databases:** every database the tests use is a scratch database, `foresight_test_<run id>_<n>` (random run id),
+  created and dropped by the harness through `scratch_database(...)`. That drops the database
+  even when setup, such as a migration, fails.
+  - `migrated_engine` (session): one database migrated with the real Alembic migrations.
+  - `connection` and `session` (per test): a transaction on that database that is always rolled
+    back. Repositories write through savepoints, so a test can provoke a refused write and keep
+    going.
+  - `empty_database` / `empty_engine` (per test): a fresh, empty database, for migration and
+    CLI tests.
+- **Marker:** `tests/conftest.py` marks everything under `tests/integration` as `integration`.
+- **Failure, not skip:** without Docker or `TEST_DATABASE_URL` the integration tests error. A
+  missing database never passes for green.
+- **Constraint tests** write rows with plain SQL (`tests/integration/persistence/_raw_rows.py`),
+  then break one column per case. That proves the database itself refuses the value, whatever
+  code wrote it. Each table also has a valid control row, and every domain enum value is inserted,
+  so the migration's value lists can't drift from the code.
+- **Drift:** `test_migrations.py` runs Alembic's `compare_metadata`, and compares PostgreSQL's own
+  constraint and index definitions with a scratch database built from the models.
 
 ## Fixture rules
 
 - All seeded and fixture data is **synthetic and clearly marked as synthetic**: `synthetic: true` in
   the metadata, and IDs prefixed `syn-`. Spec §14: "Never show unlabeled illustrative data as
   production evidence."
+- Valid domain records for tests come from the builders in `tests/synthetic.py`. Tests change one
+  field at a time with keyword arguments or `dataclasses.replace`.
 - Don't commit source data with restricted rights, or any real secret.
 - Recorded HTTP fixtures may contain public-domain data only, and have credentials stripped.
 

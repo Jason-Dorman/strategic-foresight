@@ -31,7 +31,8 @@ and links to the ADR.
 | [0001](0001-modular-monolith.md) | Modular monolith with enforced dependency direction | Accepted (spec §4, §16) |
 | [0002](0002-repository-layout-and-toolchain.md) | Repository layout and toolchain | Accepted (Q-02) |
 | [0003](0003-postgres-job-queue.md) | PostgreSQL-backed durable job queue | Accepted (spec §4.2, §12) |
-| [0004](0004-integration-tests-on-real-postgres.md) | Integration tests run on real PostgreSQL | Proposed |
+| [0004](0004-integration-tests-on-real-postgres.md) | Integration tests run on real PostgreSQL | Accepted (S03) |
+| [0005](0005-versioned-append-only-records.md) | Versioned, append-only observations, evidence and audit events | Accepted (S03) |
 
 ## Template
 

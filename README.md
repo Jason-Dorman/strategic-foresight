@@ -5,12 +5,21 @@ probabilistic forecasts** on resolvable questions, scores them honestly against 
 later phases explores causal hypotheses, scenarios and actor responses.
 
 > **Status: foundation in progress.** Build steps **S00** (repository bootstrap and quality gates),
-> **S01** (core contracts) and **S02** (local runtime skeleton) are done. In place: quality gates
-> for Python and the web app, CI, UTC-only time types with DST-safe conservative availability,
-> clock/ID/randomness ports, typed settings, a domain error taxonomy, redacting JSON logging, and a
-> runnable skeleton. `make dev` starts PostgreSQL, the API (health checks only), a worker stub and a
-> placeholder web page. There is no schema and no research data yet. Next step: **S03** (schema
-> foundation). See [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and
+> **S01** (core contracts), **S02** (local runtime skeleton) and **S03** (schema foundation) are
+> done. In place:
+>
+> - quality gates for Python and the web app, and CI;
+> - UTC-only time types with DST-safe conservative availability;
+> - clock/ID/randomness ports, typed settings, a domain error taxonomy and redacting JSON logging;
+> - a runnable skeleton: `make dev` migrates and starts PostgreSQL, the API (health checks only),
+>   a worker stub and a placeholder web page;
+> - the versioned schema for sources, series, observations, evidence, the job ledger and the
+>   audit trail. Observation and evidence versions and audit events are append-only, enforced by
+>   the database. There are repositories for them, and an integration-test harness on real
+>   PostgreSQL.
+>
+> There is no research data yet, and no point-in-time queries. Next step: **S04** (point-in-time
+> observation retrieval). See [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and
 > [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md).
 
 ## What it does
@@ -66,7 +75,7 @@ run as local processes, all started by `make dev`. See the
 docs/                 spec, build plan, ADRs, runbooks, model cards, generated OpenAPI schema
 src/foresight_engine/ Python modules: core, evidence, signals, forecasting, evaluation, reporting,
                       persistence, entrypoints/{api,worker,cli}
-tests/                unit, tooling (exist); integration, acceptance (A01–A24), replay, fixtures
+tests/                unit, integration, tooling (exist); acceptance (A01–A24), replay, fixtures
 tools/                dev tooling: import-linter contracts, make dev scripts (not shipped)
 apps/web/             Next.js research dashboard (placeholder page from S02)
 compose.yaml          local PostgreSQL for make dev
@@ -90,8 +99,11 @@ Available now:
 make setup              # install the locked Python and web toolchains and the pre-commit hooks
 make check              # all quality gates: Python format, lint, import contracts, strict types,
                         # tests; then web lint, strict TypeScript and Vitest
-make dev                # start PostgreSQL, the API, the worker and the web app (Ctrl-C stops them)
+make dev                # start PostgreSQL, apply migrations, then the API, worker and web app
+                        # (Ctrl-C stops them)
 make dev-down           # stop the PostgreSQL container (its data is kept)
+make migrate            # apply database migrations to the configured database
+make test-integration   # integration tests only (throwaway PostgreSQL container; needs Docker)
 make help               # list available targets
 ```
 
@@ -103,7 +115,8 @@ On a clean clone, `make dev`:
    `FORESIGHT_DATABASE_PASSWORD` if it is missing or empty. It never overwrites a password that is
    already set, and never prints it;
 2. starts PostgreSQL 17 in Docker Compose on `127.0.0.1:55432` and waits until it is healthy;
-3. runs three local processes, each logging to the same terminal:
+3. applies the database migrations (`make migrate`);
+4. runs three local processes, each logging to the same terminal:
    - the API on <http://127.0.0.1:8000>, reloading when `src/` changes;
    - the worker, a stub that logs start and stop until the job system arrives in S09. It does
      **not** reload: restart `make dev` after changing worker code;
@@ -141,7 +154,6 @@ scans the full git history.
 Planned. Each target arrives with its build step:
 
 ```bash
-make migrate            # S03: apply migrations
 make ingest             # S06: sync configured sources
 make seed-demo          # S11: load clearly marked synthetic data
 make evaluate           # S19: score verified resolutions
@@ -179,6 +191,27 @@ order, and the first one found wins:
 The web app's server reads one variable of its own, `API_BASE_URL` (default
 `http://127.0.0.1:8000`). `make dev` derives it from `FORESIGHT_API_HOST` and `FORESIGHT_API_PORT`.
 It has no `NEXT_PUBLIC_` prefix, so it never reaches the browser.
+
+The integration tests read `TEST_DATABASE_URL` from the environment (not from `.env`). When it's
+unset, they start a throwaway PostgreSQL container, which needs Docker. Set it to use an existing
+server instead. Its account needs `CREATEDB`: the tests create and drop their own
+`foresight_test_*` databases and never touch the database named in the URL.
+
+### Database schema and migrations
+
+The schema is created and changed only by Alembic migrations
+(`src/foresight_engine/persistence/migrations/`). `make dev` applies them automatically, and
+`make migrate` applies them to whatever database the settings point at. `foresight-migrate`
+accepts every Alembic command:
+
+```bash
+uv run foresight-migrate current      # revision the database is at
+uv run foresight-migrate check        # fail if the models and the database differ
+uv run foresight-migrate revision --autogenerate --rev-id 0002 -m "short description"
+```
+
+What exists, and which tables are append-only, is described in
+[docs/DATA-MODEL.md](docs/DATA-MODEL.md).
 
 Logs are one JSON object per line, with UTC timestamps. These are redacted before anything is
 written:

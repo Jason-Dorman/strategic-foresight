@@ -33,6 +33,7 @@ How it works:
 | Q-14 | Resolution reviewer | S18, S23 | Open |
 | Q-15 | Spec amendment policy | Process (from S00) | Answered |
 | Q-16 | Public visibility and container images | Q-07 / S22 | Deferred |
+| Q-17 | Defer `evidence.lineage_id` from S03 to S08 | S03, S08 | Answered |
 
 ---
 
@@ -237,3 +238,19 @@ limit public redistribution.
   - nothing is built for public access;
   - no container images are added for the API, worker or web app;
   - S02's process model (`make dev`) stays as it is.
+
+## Q-17 — Defer `evidence.lineage_id` from S03 to S08
+
+Spec §10.2 lists `lineage_id` on `evidence`, with a lineage index. S03 makes evidence rows
+immutable (ADR-0005). The lineage clustering in S08 is a *second pass* after ingestion (spec §5.4),
+so it can't write a lineage into rows that already exist. A column added now would either stay
+empty forever, or force S08 into one particular design before anyone has worked on it.
+
+- **Proposed default:** Leave `lineage_id` out of the S03 schema. S08 adds lineage when it builds
+  clustering, either assigned at insert time or as a separate append-only assignment table, and
+  updates spec §10.2 in the same change. Until then, spec §10.2 and DATA-MODEL.md record the
+  deferral.
+- **Need from PO:** Approve the deferral, or ask for a `lineage_id` column in S03.
+- **Answer (2026-12-01):** **Defer to S08**, as proposed. S03 ships without `lineage_id`. S08
+  designs lineage storage together with clustering, and updates spec §10.2, DATA-MODEL.md and
+  ADR-0005 in the same change.

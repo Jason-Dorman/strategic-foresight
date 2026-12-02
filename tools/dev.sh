@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# make dev: start PostgreSQL (compose), then the API, worker and web app as local processes.
+# make dev: start PostgreSQL (compose), apply migrations, then run the API, worker and web app as
+# local processes.
 #
 # Ctrl-C (or closing the terminal) stops all three; a second Ctrl-C while they shut down kills
 # them at once. If any one exits, the others are stopped too, so a crash is never hidden
@@ -11,6 +12,7 @@ run="uv run --locked"
 
 ${run} python -m tools.local_env
 docker compose up --detach --wait db
+${run} foresight-migrate upgrade head
 
 API_BASE_URL="$(${run} python -m tools.api_base_url)"
 export API_BASE_URL
