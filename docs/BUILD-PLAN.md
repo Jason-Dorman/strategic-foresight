@@ -28,7 +28,7 @@ Status values: `Not started` · `In progress` · `In review` (code review runnin
 | S01 | Core contracts: time, clock, IDs, config, errors, logging | FND-01 (part) | Done |
 | S02 | Local runtime skeleton (DB, API health, worker, web) | FND-01 | Done |
 | S03 | Schema foundation and integration-test harness | FND-02 | Done |
-| S04 | Point-in-time observation retrieval | FND-02, FND-03 (part) | Not started |
+| S04 | Point-in-time observation retrieval | FND-02, FND-03 (part) | Done |
 | S05 | Ingestion framework (adapter contract, central ingestion, quarantine, snapshots) | FND-02, FND-03 (part) | Not started |
 | S06 | FRED/ALFRED adapter and `macro_us` series pack | FND-03 | Not started |
 | S07 | Vertical slice: auth, series API, minimal series UI | FND-03, FND-06 (part) | Not started |
@@ -255,7 +255,9 @@ and the project rules in [CLAUDE.md](../CLAUDE.md).
     excluded.
   - The query picks the latest eligible version **before** validity filtering, so tombstones suppress
     older versions.
-  - Replay mode is a separate code path. It requires verified availability and a `historical_replay` tag.
+  - Replay mode is a separate code path, and its results are tagged `historical_replay`. A version
+    ingested after the cutoff needs verified availability; one ingested by the cutoff follows the
+    live rule (PO decision [Q-18](OPEN-QUESTIONS.md#q-18--replay-eligibility-of-versions-ingested-before-the-cutoff)).
   - Synthetic fixtures for revisions, withdrawals, date-only releases and timezone boundaries.
 - **Out of scope:** Text evidence retrieval and dossiers (S14).
 - **Acceptance:**
@@ -722,6 +724,107 @@ Add one entry per completed step, newest first.
 - Docs updated: <list>
 - Assumptions / limitations / follow-ups: <list, with OPEN-QUESTIONS ids if any>
 ```
+
+### S04 — Point-in-time observation retrieval — 2026-12-01
+
+- **Suggested commit message:** `feat(evidence): S04 point-in-time observation retrieval with live and replay modes`
+- **PO decisions:** Q-18 (replay follows spec §5.3: versions ingested by the cutoff use the live
+  rule, later-ingested ones need `verified` availability) and Q-19 (archival date-only vintages
+  such as ALFRED's are `verified` with day precision). Both answered 2026-12-01.
+- **Spec sections updated:**
+  - §5.3: the replay rule for versions ingested by the cutoff (Q-18), and confidence as
+    provenance rather than precision (Q-19)
+  - §10.3: the implemented query replaces the illustrative one, with tombstone handling, the
+    `version` tie-breaker, the separate replay clause, and links to ADR-0006 and DATA-MODEL
+- **Acceptance:** all criteria met; `make check` passes with 739 Python tests (219 of them
+  integration, including 43 acceptance tests) and the web gates.
+  - A02 (economic revision) passes: `tests/acceptance/test_a02_economic_revision.py`.
+  - A24 (withdrawal and date precision) passes, including daylight-saving days and zones at
+    UTC−10 and UTC+14: `tests/acceptance/test_a24_withdrawal_date_precision.py`.
+  - The observation half of A03 passes: a post-cutoff publication, unknown availability and the
+    resolving value can't come out of the query, in either mode, and `AsOfObservations` refuses
+    to hold them.
+  - The observation half of A04 passes: a later-ingested archival version comes out of the
+    replay path only, with verified availability, tagged `historical_replay`, and can't be
+    relabelled as live.
+  - The as-of query takes `cutoff` and `mode` (`observations_as_of`); live and replay are
+    separate methods with separate SQL clauses; the latest eligible version is chosen before the
+    status filter.
+  - Synthetic fixtures for revisions, withdrawals, date-only releases and time-zone boundaries:
+    `SyntheticHistory`, `release_at`, `release_on`, `availability_unknown` (`tests/synthetic.py`)
+    and generated histories (`tests/histories.py`).
+  - A differential property test runs generated histories through PostgreSQL and compares them
+    with the reference rules for both modes and every grid cutoff. It was shown to fail for
+    each of these SQL mutations: status filter before selection, `ingested_at ASC`,
+    `version ASC`, replay admitting any confidence, and `vintage_at NULLS FIRST`. The last one
+    was first missed; an explicit tie-breaking test was added and the generator's grid made
+    denser, after which it was caught.
+- **Code review (`/code-review high`):** 5 findings (all nit); 4 fixed, 1 fixed by documentation.
+  1. The "inclusive to the microsecond" test checked a cutoff ten days early. It now checks one
+     microsecond before the release.
+  2. The suite-wide database fixtures would let a unit test quietly get PostgreSQL. A unit test
+     that uses the database now stops the run (`tests/database_marking.py`, unit-tested).
+  3. `observations_as_of` takes `mode`, which looks like a forbidden control flag. *Kept and
+     documented:* spec §11 makes `mode` a request parameter, so it has to be mapped to a path
+     once at the boundary. ADR-0006 records this as the single exception; every layer below
+     calls `live` or `historical_replay` explicitly.
+  4. A naive cutoff wasn't checked. The SQL path already refused it, but wrapped in
+     SQLAlchemy's `StatementError`. The repository now raises `NaiveDatetimeError` before
+     querying, and `AsOfObservations` refuses a naive or non-UTC cutoff. Regression tests cover
+     both, including an empty series.
+  5. `a_provenance()` still labelled an authority's date-only release `conservative_estimate`.
+     It is now `verified` (Q-19), and the fixture test is updated.
+
+  No second round: the fixes are small and local, and each has a regression test.
+- **Security review:** n/a for this step. Relevant choices: read-only queries with bound
+  parameters only; no new settings or secrets; the replay path can't be reached by a live
+  caller without naming it.
+- **Engineering-principles checklist:**
+  - *Single responsibility:* eligibility and selection rules (`evidence/point_in_time.py`); the
+    port (`evidence/repositories.py`); the mode boundary (`evidence/as_of.py`); the SQL
+    (`persistence/repositories/point_in_time.py`); row mapping stays in `observations.py`.
+  - *Placement and coupling:* rules in the domain, SQL in persistence, port in the owning module;
+    the import contracts are kept. The read port is separate from the append-only write port
+    (interface segregation).
+  - *No control flags:* one method per mode, with the single documented boundary exception.
+  - *Testability:* pure rules with property tests; a differential test pins the SQL to them;
+    deterministic ids, fixed instants and rolled-back savepoints per Hypothesis example.
+  - *Smells:* the shared DB fixtures moved to one plugin rather than being copied for
+    acceptance tests. The SQL and the reference are two implementations of one rule set, by
+    design (ADR-0006); the differential test keeps them in step.
+  - *What could break:* `tests/integration/conftest.py` became `database_fixtures.py`,
+    registered in `tests/conftest.py`. Every pytest run now imports the database fixtures (not
+    a database connection). `ObservationRepository`'s row mapper is now public
+    (`observation_from_row`) for reuse.
+- **Docs updated:**
+  - spec §5.3 and §10.3
+  - DATA-MODEL ("Point-in-time rules")
+  - new ADR-0006 and the ADR index
+  - OPEN-QUESTIONS (Q-18, Q-19)
+  - TESTING-STRATEGY (traceability A02, A03, A04, A24; harness, marker and fixture rules;
+    acceptance row)
+  - GLOSSARY (cutoff, mode, eligible, as-of order, as-of result, `AvailabilityConfidence`)
+  - README (status)
+  - CLAUDE.md (integration-test note)
+  - `AvailabilityConfidence` and `available_at_for_release_date` docstrings (Q-19)
+  - this plan's S04 scope wording (Q-18)
+- **New dependencies:** none. No migration: the query filters on `series_id`, which leads the
+  existing unique index.
+- **Decisions made inside agreed scope, flagged for the PO:**
+  - The final tie-breaker is `version`, not the spec example's `id` (ADR-0006).
+  - Withdrawn periods are left out of the result; `missing` periods are returned with no value.
+  - A tombstone with unknown availability is never applied.
+  - An unknown series gives an empty result; the API (S07) returns 404 for it.
+  - A future or post-close live cutoff is not refused by the query; the API and forecast job
+    validate it (spec §11).
+- **Limitations and follow-ups:**
+  - S06 applies Q-19 when labelling ALFRED vintages.
+  - S07 exposes the query at `GET /series/{id}/observations` with `as_of` and `mode`, and
+    validates the cutoff against the clock.
+  - S14 does the dossier halves of A03 and A04, and can reuse the eligibility predicates to
+    check dossier items.
+  - The query covers one series per call. A multi-series query, and perhaps an availability
+    index, can come with S14 if dossiers need them.
 
 ### S03 — Schema foundation and integration-test harness — 2026-12-01
 

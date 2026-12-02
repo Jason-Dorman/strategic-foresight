@@ -105,20 +105,26 @@ class TimePrecision(StrEnum):
 
 
 class AvailabilityConfidence(StrEnum):
-    """How an ``available_at`` value was established. Values are persisted.
+    """Where an ``available_at`` value came from. Values are persisted.
+
+    This records the *source* of the time, not its precision: precision is ``TimePrecision``.
+    A date-only record from the authority or an archive is ``VERIFIED`` with day precision and
+    a conservative end-of-day ``available_at`` (PO decision Q-19).
 
     An availability that cannot be established at all is stored as a null ``available_at``,
-    which makes the item ineligible for live forecasting (spec 5.3).
+    which makes the item ineligible for live forecasting (spec 5.3). Historical replay admits a
+    version ingested after its cutoff only when it is ``VERIFIED`` (Q-18).
     """
 
     VERIFIED = "verified"
-    """Machine-readable timestamp from the publishing authority or an archival record."""
+    """From the publishing authority or an archival record, e.g. an ALFRED vintage date."""
 
     PUBLISHER_STATED = "publisher_stated"
     """Time the source claims it published; not independently verified."""
 
     CONSERVATIVE_ESTIMATE = "conservative_estimate"
-    """Derived conservatively from coarser data, e.g. end of day for a date-only release."""
+    """Derived conservatively from data that is neither the authority's nor an archive's, e.g.
+    the end of the day a third party dated an item."""
 
 
 _MICROSECOND = timedelta(microseconds=1)
@@ -129,7 +135,8 @@ def available_at_for_release_date(release_date: date, zone: ZoneInfo) -> UtcDate
 
     Returns the last instant whose local date in ``zone`` is ``release_date``, so the release is
     never eligible for a cutoff inside its own local day (acceptance test A24). Record it with
-    ``TimePrecision.DAY`` and ``AvailabilityConfidence.CONSERVATIVE_ESTIMATE``.
+    ``TimePrecision.DAY`` and the confidence of the date itself: ``VERIFIED`` for a date from the
+    authority or an archive, otherwise ``PUBLISHER_STATED`` or ``CONSERVATIVE_ESTIMATE`` (Q-19).
 
     Daylight-saving transitions at the end of the day are handled exactly:
 

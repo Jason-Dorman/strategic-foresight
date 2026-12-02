@@ -5,8 +5,8 @@ probabilistic forecasts** on resolvable questions, scores them honestly against 
 later phases explores causal hypotheses, scenarios and actor responses.
 
 > **Status: foundation in progress.** Build steps **S00** (repository bootstrap and quality gates),
-> **S01** (core contracts), **S02** (local runtime skeleton) and **S03** (schema foundation) are
-> done. In place:
+> **S01** (core contracts), **S02** (local runtime skeleton), **S03** (schema foundation) and
+> **S04** (point-in-time observation retrieval) are done. In place:
 >
 > - quality gates for Python and the web app, and CI;
 > - UTC-only time types with DST-safe conservative availability;
@@ -16,10 +16,14 @@ later phases explores causal hypotheses, scenarios and actor responses.
 > - the versioned schema for sources, series, observations, evidence, the job ledger and the
 >   audit trail. Observation and evidence versions and audit events are append-only, enforced by
 >   the database. There are repositories for them, and an integration-test harness on real
->   PostgreSQL.
+>   PostgreSQL;
+> - the as-of observation query, in `live` and `historical_replay` modes. It returns what a series
+>   looked like at a cutoff: revisions only once they were available and ingested, withdrawals
+>   honoured, date-only releases held back to the end of their local day. Acceptance tests A02 and
+>   A24 pass, as do the observation halves of A03 and A04.
 >
-> There is no research data yet, and no point-in-time queries. Next step: **S04** (point-in-time
-> observation retrieval). See [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and
+> There is no research data or source adapter yet, and no API for the query. Next step: **S05**
+> (ingestion framework). See [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and
 > [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md).
 
 ## What it does
@@ -210,8 +214,8 @@ uv run foresight-migrate check        # fail if the models and the database diff
 uv run foresight-migrate revision --autogenerate --rev-id 0002 -m "short description"
 ```
 
-What exists, and which tables are append-only, is described in
-[docs/DATA-MODEL.md](docs/DATA-MODEL.md).
+What exists, which tables are append-only, and the point-in-time rules the as-of query applies
+are described in [docs/DATA-MODEL.md](docs/DATA-MODEL.md).
 
 Logs are one JSON object per line, with UTC timestamps. These are redacted before anything is
 written:

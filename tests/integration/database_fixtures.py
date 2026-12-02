@@ -1,4 +1,7 @@
-"""Integration-test fixtures: a real PostgreSQL server, migrated by Alembic (ADR-0004).
+"""Database fixtures: a real PostgreSQL server, migrated by Alembic (ADR-0004).
+
+A pytest plugin, registered by ``tests/conftest.py``, so that integration and acceptance tests
+share one server and one migrated database per session.
 
 * ``postgres_server`` (session): a throwaway container, or the server in ``TEST_DATABASE_URL``.
 * ``empty_database`` (per test): a new empty database, dropped afterwards. For migration tests.
@@ -7,7 +10,8 @@
   back, so tests never see each other's rows. Repositories write through savepoints, so a
   test can provoke a refused write and keep using the session.
 
-Every test in this directory is marked ``integration`` by ``tests/conftest.py``.
+Every test that uses ``postgres_server``, directly or through another fixture, is marked
+``integration`` by ``tests/conftest.py``, wherever it lives.
 """
 
 import os

@@ -268,10 +268,55 @@ payloads and idempotency keys, and audit events reference any versioned record b
   - migration 0001 creates the same constraint names even when the models' naming convention has
     been changed.
 
-## Point-in-time rules (from S04)
+## Point-in-time rules (since S04)
 
-_Document the implemented eligibility rules, the order of tombstone handling, and the conversion of
-date-only releases here once S04 is done._
+The as-of query answers "what did this series look like at cutoff T?" for one series. The reference
+rules are in `evidence/point_in_time.py`, the SQL is in `persistence/repositories/point_in_time.py`,
+and a differential property test checks that the two agree ([ADR-0006](adr/0006-point-in-time-observation-retrieval.md);
+spec §5.3 and §10.3). No schema change was needed: the query filters on `series_id`, which leads
+the version-aware unique index.
+
+**Eligibility at T** (T itself is included):
+
+| Mode | A version is eligible when |
+|---|---|
+| `live` | `available_at <= T` and `ingested_at <= T` |
+| `historical_replay` | `available_at <= T`, and either `ingested_at <= T` or `availability_confidence = 'verified'` ([Q-18](OPEN-QUESTIONS.md#q-18--replay-eligibility-of-versions-ingested-before-the-cutoff)) |
+
+A null `available_at` is never eligible, in either mode.
+
+**Selection, in this order:**
+
+```mermaid
+flowchart LR
+    A["All versions of the series"] --> B["Keep eligible versions<br/>(mode's rule at T)"]
+    B --> C["Per period, keep the latest:<br/>available_at, vintage_at (NULLS LAST),<br/>ingested_at, version"]
+    C --> D["Drop periods whose latest<br/>version is withdrawn"]
+    D --> E["As-of result, tagged with the mode"]
+```
+
+- The latest version is chosen **before** the status is looked at. A tombstone therefore suppresses
+  every older version, and a later `missing` version hides an older value instead of falling back
+  to it.
+- A withdrawn period is left out of the result. A missing period is returned with
+  `status = 'missing'` and no value, so a gap never becomes zero or an older figure.
+- A tombstone that is not eligible at T suppresses nothing. A withdrawal the system can't date is
+  never applied.
+- `version` is the last tie-breaker. It is unique per period, so the choice is deterministic. The
+  spec's earlier example used `id`, which carries no meaning.
+
+**Date-only releases.** A release known only by its local date is available at the last
+microsecond of that date in the source's time zone (`available_at_for_release_date`), recorded
+with `time_precision = 'day'`. Daylight-saving changes are handled exactly: where clocks fall
+back at midnight, the later 23:59:59.999999 is used, and where they spring forward over it, the
+day ends just before the jump. The value is therefore never eligible during its own release
+day, whichever UTC date that day overlaps. The confidence records where the date came from: an
+authority's or archive's date (an ALFRED vintage date, say) is `verified`
+([Q-19](OPEN-QUESTIONS.md#q-19--confidence-label-for-archival-date-only-vintages-alfred)).
+
+**The result type.** `AsOfObservations` carries the series, the cutoff and the mode. Building one
+checks every version against the mode's rule, so a `live` result can't hold a version ingested
+after its cutoff, and a replayed version can't be relabelled as live.
 
 ## Deviations from spec §10
 

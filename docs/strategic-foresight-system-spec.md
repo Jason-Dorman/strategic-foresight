@@ -210,7 +210,7 @@ Store timestamps in UTC, retain precision metadata, and never silently assign a 
 
 ### 5.3 Point-in-time semantics and leakage prevention
 
-A live forecast at `as_of=T` can only retrieve evidence with `available_at <= T` and `ingested_at <= T`; unknown availability is excluded from scored forecasting unless independently verified. For historical replay, later ingestion is permitted only if the exact version is verifiably available by T, tagged `historical_replay`, and isolated from live metrics. Use ALFRED or equivalent version histories for revised data. For date-only release metadata, use conservative end-of-day availability in the relevant timezone, unless a defensible timestamp is known.
+A live forecast at `as_of=T` can only retrieve evidence with `available_at <= T` and `ingested_at <= T`; unknown availability is excluded from scored forecasting unless independently verified. For historical replay, later ingestion is permitted only if the exact version is verifiably available by T, tagged `historical_replay`, and isolated from live metrics. A version ingested by T follows the live rule in replay too, so replay at T sees everything live saw at T ([Q-18](OPEN-QUESTIONS.md#q-18--replay-eligibility-of-versions-ingested-before-the-cutoff)). `availability_confidence` records where the time came from, not its precision: a date from the publishing authority or an archive, such as an ALFRED vintage date, is `verified`, with day precision and conservative end-of-day availability ([Q-19](OPEN-QUESTIONS.md#q-19--confidence-label-for-archival-date-only-vintages-alfred)). Use ALFRED or equivalent version histories for revised data. For date-only release metadata, use conservative end-of-day availability in the relevant timezone, unless a defensible timestamp is known.
 
 Snapshot the eligible evidence IDs, observation versions, retrieval query, rank, cutoff and input hashes in an immutable forecast dossier. Prevent post-cutoff market probabilities, search summaries, final revisions, resolution metadata and model output caches from entering an earlier forecast. A modern pretrained LLM may already know historical outcomes: label replay results as potentially contaminated and do not treat them as proof of forecasting skill. Prospective evaluation is primary.
 
@@ -574,21 +574,28 @@ As implemented from S03 ([ADR-0005](adr/0005-versioned-append-only-records.md); 
 
 Forecast probability and timestamp fields are typed columns. Questions and forecasts never reference mutable document text alone; use versioned IDs. Record unsuccessful model calls and ingestion gaps in separate attempt/job records so coverage and failures are measurable. Use a transaction for revision, dossier and candidates; publish only after commit. Retain evidence metadata after permitted content expires; mark citation content unavailable instead of reconstructing it.
 
-### 10.3 Example point-in-time query
+### 10.3 Point-in-time observation query
+
+Implemented from S04 ([ADR-0006](adr/0006-point-in-time-observation-retrieval.md)); the rules are in [DATA-MODEL.md](DATA-MODEL.md#point-in-time-rules-since-s04). The live query for one series:
 
 ```sql
-SELECT DISTINCT ON (series_id, period_start)
-       series_id, period_start, value, vintage_at, available_at
-FROM observations
-WHERE series_id = :series_id
-  AND available_at <= :cutoff
-  AND ingested_at <= :cutoff
-  AND status = 'valid'
-ORDER BY series_id, period_start, available_at DESC,
-         vintage_at DESC NULLS LAST, ingested_at DESC, id DESC;
+SELECT * FROM (
+    SELECT DISTINCT ON (period_start, period_end) *
+    FROM observations
+    WHERE series_id = :series_id
+      AND available_at IS NOT NULL
+      AND available_at <= :cutoff
+      AND ingested_at <= :cutoff
+    ORDER BY period_start, period_end, available_at DESC,
+             vintage_at DESC NULLS LAST, ingested_at DESC, version DESC
+) AS latest
+WHERE status <> 'withdrawn'
+ORDER BY period_start, period_end;
 ```
 
-Illustrative live retrieval query. Implement historical replay as a separate authorized code path with verified archival provenance. Correctly handle withdrawals/tombstones by selecting the latest eligible version **before** applying validity filtering where sources support withdrawal; the simplified query above is for non-withdrawn numeric series only. Add regression tests for revisions, withdrawals, timezone boundaries and missing values.
+The inner query selects the latest eligible version of each period **before** the status filter, so a withdrawal (tombstone) suppresses older versions, and a later `missing` version hides an older value rather than falling back to it. Withdrawn periods are left out; missing periods are returned with no value. The final tie-breaker is `version`, which is unique per period, so the choice is deterministic.
+
+Historical replay is a separate code path with its own eligibility clause: `available_at <= :cutoff AND (ingested_at <= :cutoff OR availability_confidence = 'verified')`. Its results are tagged `historical_replay`, and a live-tagged result can't hold a version that only replay admits. Regression tests cover revisions, withdrawals, date-only releases, time-zone and daylight-saving boundaries and missing values (A02, A24 and the observation halves of A03 and A04). A differential property test checks the SQL against the reference rules in the `evidence` module.
 
 ## 11. API contracts
 
