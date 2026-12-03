@@ -58,13 +58,18 @@ history on the weekly schedule and on manual dispatch.
 
 ## Determinism rules
 
-1. Inject the `Clock`, `MonotonicClock`, `RandomSource`, `IdGenerator`, HTTP client, model gateway
-   and repositories. Never call `datetime.now()`, `random` or `uuid4()` directly in domain code.
-   Lint (ruff `TID251`) or review catches violations. Tests use `FixedClock`,
-   `ManualMonotonicClock`, `SequentialIdGenerator` and `SeededRandomSource` from `core`.
+1. Inject the `Clock`, `MonotonicClock`, `Sleeper`, `RandomSource`, `IdGenerator`, HTTP client,
+   model gateway and repositories. Never call `datetime.now()`, `random` or `uuid4()` directly in
+   domain code. Lint (ruff `TID251`) or review catches violations. Tests use `FixedClock`,
+   `ManualMonotonicClock`, `ManualSleeper`, `SequentialIdGenerator` and `SeededRandomSource` from
+   `core`.
 2. Unit tests use a fixed clock, set to explicit UTC instants, and seeded RNGs.
 3. HTTP is tested with recorded fixtures stored under `tests/fixtures/<source>/`. Unit and integration
-   tests never touch the live network.
+   tests never touch the live network. The hardened client's rules (allowlist, SSRF, rebinding,
+   redirects, limits) are unit-tested with a scripted resolver and transport. The pinned transport
+   itself is tested against a loopback HTTP server in
+   `tests/integration/evidence/test_pinned_transport.py`, the only test that opens a socket; it
+   also measures real elapsed time to prove the hard time limit.
 4. LLM behaviour is tested with the deterministic `FakeModelGateway`. Its scripted outputs include
    invalid, malicious and over-budget cases.
 5. Hypothesis is **derandomized** (profile in `tests/conftest.py`): the same examples run on
@@ -132,6 +137,18 @@ same server and migrated database.
   common. `tests/integration/persistence/test_point_in_time_observations.py` runs them through
   PostgreSQL and compares the SQL with the reference rules (a differential test). Each
   Hypothesis example runs in its own rolled-back savepoint.
+- Ingestion (S05) is tested with:
+  - `tests/fake_adapter.py`: `ScriptedAdapter`, the only adapter S05 ships, which scripts what
+    `fetch` and `normalize` return or raise, and records every call;
+  - `tests/envelopes.py`: builders of synthetic envelopes (`a_document`, `a_withdrawal`,
+    `a_report`, `a_period_withdrawal`, `released`);
+  - `tests/in_memory.py`: `InMemoryTransactions` (the unit-of-work ports, with the database's
+    identity rules, compare-and-set cursors, rollback unless committed, and `fail_commits` to
+    break a commit) and `MemorySnapshotStore`;
+  - `tests/integration/joined_sessions.py`: `JoinedSessions`, a session factory for
+    `SqlTransactions` whose sessions join the test's rolled-back transaction, with
+    `fail_next_commit` to make PostgreSQL see a refused commit;
+  - `tests/synthetic.py` `SOURCES_TOML`: one synthetic source in the domain-pack format.
 - Don't commit source data with restricted rights, or any real secret.
 - Recorded HTTP fixtures may contain public-domain data only, and have credentials stripped.
 
@@ -150,7 +167,7 @@ Update this table in the same change that adds or completes a test (rule 3 in CL
 
 | ID | Test | Built in | Test location | Status |
 |---|---|---|---|---|
-| A01 | Duplicate ingest | S05 | `tests/acceptance/test_a01_duplicate_ingest.py` | Not started |
+| A01 | Duplicate ingest | S05 | `tests/acceptance/test_a01_duplicate_ingest.py` | Passing |
 | A02 | Economic revision | S04 | `tests/acceptance/test_a02_economic_revision.py` | Passing |
 | A03 | Future information | S04 (observations), S14 (dossier) | `tests/acceptance/test_a03_future_information.py` | Partial (S04): observation half passing |
 | A04 | Historical replay | S04, S14 | `tests/acceptance/test_a04_historical_replay.py` | Partial (S04): observation half passing |
@@ -165,7 +182,7 @@ Update this table in the same change that adds or completes a test (rule 3 in CL
 | A13 | Calibration | S19 | `tests/acceptance/test_a13_calibration.py` | Not started |
 | A14 | Prompt injection | S15, S16 | `tests/acceptance/test_a14_prompt_injection.py` | Not started |
 | A15 | Budget | S15 | `tests/acceptance/test_a15_budget.py` | Not started |
-| A16 | Restricted source | S05 (retention), S15 (provider transmission), S21 (export) | `tests/acceptance/test_a16_restricted_source.py` | Not started |
+| A16 | Restricted source | S05 (retention), S15 (provider transmission), S21 (export) | `tests/acceptance/test_a16_restricted_source.py` | Partial (S05): retention half passing |
 | A17 | Brief consistency | S20 | `tests/acceptance/test_a17_brief_consistency.py` | Not started |
 | A18 | Restore | S22 | `tests/acceptance/test_a18_restore.py` plus runbook drill | Not started |
 | A19 | Competing causal paths | P2 | — | Not planned |

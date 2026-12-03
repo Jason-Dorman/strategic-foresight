@@ -1,9 +1,9 @@
 """``sources`` table: the SQL implementation of the ``SourceRepository`` port."""
 
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import CursorResult, select, update
 from sqlalchemy.orm import Session
 
 from foresight_engine.evidence.records import (
@@ -32,6 +32,23 @@ class SqlSourceRepository:
     def find_by_key(self, key: str) -> Source | None:
         row = self._session.scalars(select(SourceRow).where(SourceRow.key == key)).one_or_none()
         return None if row is None else _source_from(row)
+
+    def lock_by_key(self, key: str) -> Source | None:
+        query = select(SourceRow).where(SourceRow.key == key).with_for_update(read=True)
+        row = self._session.scalars(query).one_or_none()
+        return None if row is None else _source_from(row)
+
+    def replace(self, source: Source) -> None:
+        values = _values(source)
+        statement = (
+            update(SourceRow)
+            .where(SourceRow.id == source.id, SourceRow.key == source.key)
+            .values({name: value for name, value in values.items() if name not in {"id", "key"}})
+            .execution_options(synchronize_session=False)
+        )
+        result = cast(CursorResult[object], self._session.execute(statement))
+        if result.rowcount != 1:
+            raise LookupError("no source with this id and key is registered")
 
 
 def _values(source: Source) -> dict[str, Any]:

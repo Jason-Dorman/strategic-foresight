@@ -22,6 +22,7 @@ from foresight_engine.core.timestamps import (
     NaiveDatetimeError,
     TimePrecision,
 )
+from foresight_engine.evidence.quarantine import QuarantineReason
 from foresight_engine.evidence.records import (
     Cadence,
     ContentKind,
@@ -38,6 +39,7 @@ from foresight_engine.persistence.schema import (
     EvidenceRow,
     JobRunRow,
     ObservationRow,
+    QuarantinedItemRow,
     SeriesRow,
     SourceCursorRow,
     SourceRow,
@@ -152,6 +154,16 @@ _CHECK_CASES: list[tuple[type[Base], dict[str, Any], str]] = [
     # Audit events.
     (AuditEventRow, {"actor": ""}, "ck_audit_events_actor_not_blank"),
     (AuditEventRow, {"action": "\n"}, "ck_audit_events_action_not_blank"),
+    # Quarantined items (S05).
+    (QuarantinedItemRow, {"reason": "looked_odd"}, "ck_quarantined_items_reason_values"),
+    (QuarantinedItemRow, {"reference": " "}, "ck_quarantined_items_reference_not_blank"),
+    (QuarantinedItemRow, {"detail": ""}, "ck_quarantined_items_detail_not_blank"),
+    (QuarantinedItemRow, {"detail": "x" * 2001}, "ck_quarantined_items_detail_length"),
+    (
+        QuarantinedItemRow,
+        {"raw_content_hash": "F" * 64},
+        "ck_quarantined_items_raw_content_hash_format",
+    ),
 ]
 
 
@@ -171,7 +183,16 @@ def test_check_constraint_refuses_invalid_row(
 
 @pytest.mark.parametrize(
     "model",
-    [ObservationRow, EvidenceRow, SourceRow, SeriesRow, SourceCursorRow, JobRunRow, AuditEventRow],
+    [
+        ObservationRow,
+        EvidenceRow,
+        SourceRow,
+        SeriesRow,
+        SourceCursorRow,
+        JobRunRow,
+        AuditEventRow,
+        QuarantinedItemRow,
+    ],
 )
 def test_the_valid_baseline_row_is_accepted(connection: Connection, model: type[Base]) -> None:
     # Without this control, a constraint that refused everything would pass the cases above.
@@ -190,6 +211,7 @@ _ENUM_COLUMNS: list[tuple[type[Base], str, type[StrEnum]]] = [
     (SourceRow, "cadence", Cadence),
     (SourceRow, "retention_policy", RetentionPolicy),
     (SeriesRow, "frequency", Cadence),
+    (QuarantinedItemRow, "reason", QuarantineReason),
 ]
 
 
@@ -240,6 +262,7 @@ def _distinct_identity(model: type[Base], number: int) -> dict[str, Any]:
         EvidenceRow: {"version": number},
         SourceCursorRow: {"stream": f"syn-stream-{number}"},
         JobRunRow: {"idempotency_key": f"syn-job-{number}"},
+        QuarantinedItemRow: {"reference": f"syn-ref-{number}"},
     }
     return identity | natural_keys.get(model, {})
 
@@ -262,6 +285,7 @@ _INSTANT_COLUMNS: list[tuple[type[Base], str, dict[str, Any]]] = [
     (JobRunRow, "started_at", _RUNNING),
     (JobRunRow, "finished_at", _SUCCEEDED),
     (AuditEventRow, "occurred_at", {}),
+    (QuarantinedItemRow, "quarantined_at", {}),
 ]
 
 

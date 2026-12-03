@@ -259,9 +259,11 @@ exist. Targets marked *planned* are added in the step shown. All Python tools ru
   persistence or entrypoints.
 
   Inject the core ports instead. The one module that implements a port gets a `per-file-ignores`
-  entry for `TID251`. So do security code that genuinely needs `secrets`, the HTTP adapter's TLS
-  setup, and the integration harness's one-function token module (`tests/integration/_tokens.py`).
-  Nothing else does, and inline `noqa: TID251` isn't used.
+  entry for `TID251`. So do security code that genuinely needs `secrets`, the HTTP client's network
+  edge (`evidence/adapters/http/resolver.py` and `transport.py`, ADR-0008), the loopback transport
+  test (`tests/integration/evidence/test_pinned_transport.py`), and the integration harness's
+  one-function token module (`tests/integration/_tokens.py`). Nothing else does, and inline
+  `noqa: TID251` isn't used. `tests/tooling/test_lint_rules.py` pins the exact list.
 
   A ban by name can't catch everything, for example `pd.Timestamp("now")` or `.rvs()` without a
   `random_state`. Code review must catch those.
@@ -286,7 +288,11 @@ exist. Targets marked *planned* are added in the step shown. All Python tools ru
   in `tests/acceptance/` can use them. By default that's a testcontainers container from the image pinned in `compose.yaml`;
   set `TEST_DATABASE_URL` to use another server. They fail rather than skip without one. Each test
   runs in a rolled-back transaction (`connection` / `session` fixtures). Constraint tests write
-  rows with plain SQL, so they prove the database itself refuses bad values.
+  rows with plain SQL, so they prove the database itself refuses bad values. Services that open
+  their own transactions (`SqlTransactions`) get sessions from `JoinedSessions`
+  (`tests/integration/joined_sessions.py`), which join that rolled-back transaction. The one
+  integration test without a database, `tests/integration/evidence/test_pinned_transport.py`,
+  runs the HTTP transport against a loopback server.
 - **Migrations:** author them with `uv run foresight-migrate revision --autogenerate --rev-id NNNN
   -m "..."`, then add check constraints and triggers by hand, because autogenerate can't see them.
   The drift tests in `tests/integration/persistence/test_migrations.py` compare the migrated schema

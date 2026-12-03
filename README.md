@@ -5,8 +5,9 @@ probabilistic forecasts** on resolvable questions, scores them honestly against 
 later phases explores causal hypotheses, scenarios and actor responses.
 
 > **Status: foundation in progress.** Build steps **S00** (repository bootstrap and quality gates),
-> **S01** (core contracts), **S02** (local runtime skeleton), **S03** (schema foundation) and
-> **S04** (point-in-time observation retrieval) are done. In place:
+> **S01** (core contracts), **S02** (local runtime skeleton), **S03** (schema foundation),
+> **S04** (point-in-time observation retrieval) and **S05** (ingestion framework) are done. In
+> place:
 >
 > - quality gates for Python and the web app, and CI;
 > - UTC-only time types with DST-safe conservative availability;
@@ -20,10 +21,17 @@ later phases explores causal hypotheses, scenarios and actor responses.
 > - the as-of observation query, in `live` and `historical_replay` modes. It returns what a series
 >   looked like at a cutoff: revisions only once they were available and ingested, withdrawals
 >   honoured, date-only releases held back to the end of their local day. Acceptance tests A02 and
->   A24 pass, as do the observation halves of A03 and A04.
+>   A24 pass, as do the observation halves of A03 and A04;
+> - the ingestion framework: the source adapter contract, central ingestion (re-fetches
+>   acknowledged rather than stored twice, corrections and withdrawals versioned, bad items
+>   quarantined with a reason, the cursor moved only when the records commit), source timestamps
+>   parsed without guessing, a domain-pack source registry with required licence policy,
+>   content-addressed snapshots kept only where the policy allows, and a hardened HTTP client
+>   (HTTPS allowlist, public addresses only, DNS-rebinding-safe pinned connections, size, time
+>   and rate limits). Acceptance test A01 and the retention half of A16 pass.
 >
-> There is no research data or source adapter yet, and no API for the query. Next step: **S05**
-> (ingestion framework). See [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and
+> There is no research data or real source adapter yet, and no API. Next step: **S06** (FRED/ALFRED
+> adapter and the `macro_us` pack). See [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and
 > [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md).
 
 ## What it does
@@ -83,7 +91,7 @@ tests/                unit, integration, tooling (exist); acceptance (A01–A24)
 tools/                dev tooling: import-linter contracts, make dev scripts (not shipped)
 apps/web/             Next.js research dashboard (placeholder page from S02)
 compose.yaml          local PostgreSQL for make dev
-domain_packs/         topic configuration: macro_us, financial_infrastructure, emerging_technology (S06)
+domain_packs/         topic configuration, one sources.toml per pack (format: docs/runbooks/adding-a-source.md): macro_us (S06), …
 ```
 
 ## Prerequisites
@@ -239,14 +247,19 @@ written:
 | [Engineering principles](ENGINEERING-PRINCIPLES.md) | Design and code-quality rules |
 | [CLAUDE.md](CLAUDE.md) | Working rules for Claude Code in this repo |
 
-Runbooks (`docs/runbooks/`), model cards (`docs/model-cards/`) and the generated API schema
-(`docs/api/`) are created by the build steps that need them.
+Runbooks are in `docs/runbooks/`, starting with
+[adding a source](docs/runbooks/adding-a-source.md) (S05). Model cards (`docs/model-cards/`) and the
+generated API schema (`docs/api/`) are created by the build steps that need them.
 
 ## Safety and data handling
 
 - Research only. Nothing in the system executes trades, transfers money, contacts anyone or publishes
   externally.
 - Each source's license and retention policy is enforced, and restricted content is never sent to a
-  model provider.
+  model provider. Since S05, a snapshot of fetched content is kept only for sources whose policy
+  allows full content, and every refusal is audited.
+- Fetched content is untrusted. Sources are fetched only over HTTPS from allowlisted hosts at
+  public addresses, with size, time and rate limits; items that fail validation are quarantined
+  and never used.
 - Secrets are supplied through the environment only.
 - Forecasts are probabilities, not certainties. Scenarios are conditional explorations, not forecasts.

@@ -17,6 +17,7 @@ from foresight_engine.persistence.schema import (
     EvidenceRow,
     JobRunRow,
     ObservationRow,
+    QuarantinedItemRow,
     SeriesRow,
     SourceCursorRow,
     SourceRow,
@@ -161,6 +162,19 @@ def audit_event_row(**overrides: Any) -> dict[str, Any]:
     }
 
 
+def quarantined_item_row(**overrides: Any) -> dict[str, Any]:
+    return {
+        "id": UUID(int=0x0A7),
+        "source_id": SOURCE_ID,
+        "reference": "syn-item-1",
+        "reason": "invalid_envelope",
+        "detail": "envelope failed validation: title: string_too_long",
+        "raw_content_hash": digest_of("raw"),
+        "quarantined_at": INGESTED_AT,
+        **overrides,
+    }
+
+
 ROW_BUILDERS: dict[type[Base], Any] = {
     SourceRow: source_row,
     SeriesRow: series_row,
@@ -169,6 +183,7 @@ ROW_BUILDERS: dict[type[Base], Any] = {
     EvidenceRow: evidence_row,
     JobRunRow: job_run_row,
     AuditEventRow: audit_event_row,
+    QuarantinedItemRow: quarantined_item_row,
 }
 
 

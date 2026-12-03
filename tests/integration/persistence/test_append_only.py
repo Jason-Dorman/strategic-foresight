@@ -18,11 +18,12 @@ from foresight_engine.persistence.schema import (
     Base,
     EvidenceRow,
     ObservationRow,
+    QuarantinedItemRow,
     SourceRow,
 )
 from tests.integration.persistence._raw_rows import ROW_BUILDERS, SOURCE_ID, insert_parents
 
-_APPEND_ONLY = [ObservationRow, EvidenceRow, AuditEventRow]
+_APPEND_ONLY = [ObservationRow, EvidenceRow, AuditEventRow, QuarantinedItemRow]
 _REFUSED_STATEMENTS = {
     "update": "UPDATE {table} SET id = id",
     "update-matching-no-row": "UPDATE {table} SET id = id WHERE false",

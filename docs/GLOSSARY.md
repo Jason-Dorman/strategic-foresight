@@ -17,7 +17,7 @@ same change.
 | Claim | A statement extracted from evidence. It has a kind (direct observation, reported claim, interpretation or opinion), a polarity and a subject. | `Claim` / `claims` |
 | Event | Something that happened in the world (`event_time`). It is distinct from the evidence that reports it. | `event_time` |
 | Source lineage | A cluster of items that derive from one underlying original, such as syndicated copies. A lineage counts once for corroboration. | `lineage_id` |
-| Quarantine | Where invalid or disallowed fetched items are held, with a reason. Quarantined items are never used. | Storage decided in S05. It is not an evidence or observation status: a quarantined item may not satisfy their constraints. |
+| Quarantine | Where ingestion records fetched items it refused, with a reason (fetch refused, unreadable, invalid envelope, invalid or ambiguous timestamp, unknown series, unit mismatch). Quarantined items are never used. The same refusal is recorded once. Not an evidence or observation status: a refused item may not satisfy their constraints. | `QuarantinedItem`, `QuarantineReason` / `quarantined_items` |
 | Tombstone | A version marking a withdrawal or deletion. It suppresses earlier versions in as-of queries without rewriting history. | `status = 'withdrawn'` |
 | Version | One stored state of an observation item (series and period) or an evidence item (source and upstream id). Numbered from 1 in storage order; a revision, correction or withdrawal is a new version. The (item, version) pair is unique. Not the publication order: as-of queries order by availability and vintage. | `version`; `ObservationVersion`, `EvidenceVersion` |
 | Missing value | A period the source reported without a value. Stored as `status = 'missing'` with a null value, never as zero. | `ObservationStatus.MISSING` |
@@ -25,8 +25,16 @@ same change.
 | Trust tier | How directly a source speaks for its information: `primary` (the producing authority), `secondary` (established outlet reporting it), `tertiary` (anything else). Describes the source, not the truth of an item. | `TrustTier` |
 | Cadence | How often a source publishes, or how far apart a series' periods are: `intraday` … `annual`, or `irregular`. | `Cadence` |
 | Allowed transforms | The transforms detectors may apply to a series beyond its level: `difference`, `percent_change`, `log_change`. | `Series.allowed_transforms` |
-| Content hash | SHA-256 of an item's canonical content, stored as 64 lowercase hexadecimal characters. Stored with each evidence version but not unique. | `content_hash`, `Sha256Digest` |
-| Snapshot | The raw, permitted copy of fetched content, content-addressed and immutable. | `snapshot_uri` |
+| Content hash | SHA-256 of an item's canonical content, stored as 64 lowercase hexadecimal characters. Stored with each evidence version but not unique. The canonical form (`canonical-text-v1`) is NFC text with normalised line endings and no trailing whitespace. | `content_hash`, `Sha256Digest`, `canonical_content_hash` |
+| Snapshot | The raw, permitted copy of fetched content, content-addressed and immutable, named `snapshot://sha256/<digest>`. Kept only when the source's retention is `full_content`; a refusal is audited. | `snapshot_uri`, `SnapshotStore` |
+| Source adapter | The code that knows one source's protocol: `discover`, `fetch`, `normalize`, `healthcheck`. Returns envelopes; never writes to the database. | `SourceAdapter` |
+| Envelope | What an adapter's `normalize` returns for one item, exactly as the source reported it, with timestamps as text: an evidence document or withdrawal, or an observation report or withdrawal. | `EvidenceDocument`, `EvidenceWithdrawal`, `ObservationReport`, `ObservationWithdrawal` |
+| Central ingestion | The one path from envelopes to stored versions: validates, parses times, deduplicates, versions, quarantines, and moves the cursor in one transaction. | `IngestionService` |
+| Idempotent acknowledgement | Ingestion's answer to a fetched version identical to one already stored (the most recently stored version with the same as-of times, `available_at` and `vintage_at`, compared on what the source stated): nothing is written, and the stored version's identity is returned. | `OutcomeKind.DUPLICATE` |
+| Stream / cursor | A stream is one sync position of a source; its cursor is opaque text only the adapter understands. It moves by compare-and-set, only when the sync's records commit. | `source_cursors`, `CursorAdvance` |
+| Source definition | A source as configured in a domain pack's `sources.toml`: its registry fields, policy, adapter name and allowed hosts. Registration copies it into `sources`, audited. | `SourceDefinition`, `SourceRegistry`, `register_sources` |
+| Fetch policy | What one source's HTTP client may do: allowed hosts, HTTPS on 443 only, public addresses only, size, time and redirect limits. | `FetchPolicy`, `HardenedHttpClient` |
+| Pinned connection | A connection made to the exact address that passed the public-address check, with TLS still verified for the host name, so a changed DNS answer (rebinding) can't redirect it. | `PinnedRequest`, `PinnedHttpsTransport` |
 | Domain pack | Topic-specific configuration: sources, series, taxonomies, question templates, baseline policies, resolution authorities. | `domain_packs/<name>` |
 
 ## Time
@@ -45,6 +53,7 @@ same change.
 | As-of order | How the latest eligible version of a period is chosen: `available_at`, then `vintage_at` (a version with one ranks above one without), then `ingested_at`, then `version`. Code: `as_of_order_key`. |
 | As-of result | One series as it stood at T under one mode: per period, the latest eligible version, chosen before its status is looked at, with withdrawn periods left out. It refuses to hold a version its mode doesn't admit. Code type: `AsOfObservations`; port `PointInTimeObservations`; query `observations_as_of`. |
 | Time provenance | The time facts stored with each observation and evidence version: `ingested_at`, `available_at` with its confidence, `published_at`, `vintage_at`, and the source's original timestamp text with its precision and zone. Code type: `TimeProvenance`. |
+| Source timestamp | A timestamp as a source wrote it, parsed centrally: ISO 8601 or RFC 5322; the original text and precision are kept; a date means the conservative end of that local day; a local time repeated when clocks fall back is refused unless the text gives its offset. | `StatedTime`, `parse_source_timestamp`, `local_instant`, `AmbiguousLocalTimeError` |
 | `UtcDateTime` | The code type for an instant: a timezone-aware `datetime` in UTC, built with `as_utc()`. Pydantic models use `UtcDateTimeField`. Naive datetimes are rejected (`NaiveDatetimeError`). So are local times skipped by a daylight-saving transition (`NonexistentLocalTimeError`), because they denote no instant. So are instants outside the representable range (`InstantOutOfRangeError`). All three are `InvalidInstantError`s. An ambiguous fall-back time is resolved by its explicit `fold`. |
 | Conservative end of day | `available_at_for_release_date(date, zone)`: the last instant whose local date is the release date. Where clocks fall back at midnight, it is the later of the repeated instants. Where clocks spring forward over midnight, it is the instant just before the transition. A date the zone skipped entirely (e.g. Samoa, 2011-12-30) raises `NonexistentLocalTimeError`. |
 | `TimePrecision` | The persisted granularity of a timestamp: `second`, `minute`, `hour`, `day`, `month`, `quarter` or `year`. |
@@ -94,7 +103,8 @@ same change.
 
 | Term | Meaning |
 |---|---|
-| Ports (core) | `Clock` (wall-clock UTC instants), `MonotonicClock` (elapsed time), `IdGenerator` (UUIDs) and `RandomSource` (seeded pseudo-randomness). Domain code receives these by injection. System implementations live in `core/system.py`. Deterministic ones (`FixedClock`, `ManualMonotonicClock`, `SequentialIdGenerator`, `SeededRandomSource`) serve tests and replay. |
+| Ports (core) | `Clock` (wall-clock UTC instants), `MonotonicClock` (elapsed time), `Sleeper` (waiting, from S05), `IdGenerator` (UUIDs) and `RandomSource` (seeded pseudo-randomness). Domain code receives these by injection. System implementations live in `core/system.py`. Deterministic ones (`FixedClock`, `ManualMonotonicClock`, `ManualSleeper`, `SequentialIdGenerator`, `SeededRandomSource`) serve tests and replay. |
+| Unit of work | One database transaction with the repositories that write in it; rolled back unless committed. Each service sees only the repositories it needs. | `IngestionTransactions`, `RegistryTransactions` / `SqlTransactions` |
 | Domain error | An expected, operator-meaningful failure that carries one spec §11 `ErrorCode`, e.g. `QuestionClosedError` → `QUESTION_CLOSED`. |
 | Job run | A durable queued unit of work, with a lease, attempts and an idempotency key (ADR-0003). |
 | Audit event | An append-only record of one action on one object: actor, action, object, before and after version ids, time. Appended through the `AuditLog` port. |

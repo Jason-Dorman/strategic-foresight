@@ -29,7 +29,7 @@ Status values: `Not started` · `In progress` · `In review` (code review runnin
 | S02 | Local runtime skeleton (DB, API health, worker, web) | FND-01 | Done |
 | S03 | Schema foundation and integration-test harness | FND-02 | Done |
 | S04 | Point-in-time observation retrieval | FND-02, FND-03 (part) | Done |
-| S05 | Ingestion framework (adapter contract, central ingestion, quarantine, snapshots) | FND-02, FND-03 (part) | Not started |
+| S05 | Ingestion framework (adapter contract, central ingestion, quarantine, snapshots) | FND-02, FND-03 (part) | Done |
 | S06 | FRED/ALFRED adapter and `macro_us` series pack | FND-03 | Not started |
 | S07 | Vertical slice: auth, series API, minimal series UI | FND-03, FND-06 (part) | Not started |
 | S08 | Official release feed adapter and source lineage | FND-04 | Not started |
@@ -323,6 +323,17 @@ and the project rules in [CLAUDE.md](../CLAUDE.md).
   - Re-running the sync creates no duplicates.
 - **Docs:** Domain-pack README, runbook `adding-a-source.md` (FRED example), README.
 - **Security review:** no.
+- **S05 follow-ups (wiring inside this step's agreed scope):**
+  - Typed settings, in `.env.example`, for the snapshot directory and the fetch limits, and the
+    `make ingest` composition: read the packs, `register_sources`, build each source's
+    `HardenedHttpClient` from its definition, and run `IngestionService.sync`.
+  - Registering the pack's series definitions in `series` (S05 registers sources only;
+    observations for an unregistered series are quarantined as `unknown_series`).
+  - Source policy history (PO decision [Q-20](OPEN-QUESTIONS.md#q-20--history-of-source-policy-changes),
+    2026-12-02): an append-only `source_policy_versions` table written by `register_sources`,
+    with the `source.registered`/`source.updated` audit events referencing the before and after
+    policy versions. Built before the first real source is registered. Updates spec §10.2,
+    DATA-MODEL and ADR-0007.
 
 ### S07 — Vertical slice: auth, series API, minimal series UI
 
@@ -724,6 +735,148 @@ Add one entry per completed step, newest first.
 - Docs updated: <list>
 - Assumptions / limitations / follow-ups: <list, with OPEN-QUESTIONS ids if any>
 ```
+
+### S05 — Ingestion framework — 2026-12-02
+
+- **Suggested commit message:** `feat(evidence): S05 ingestion framework — adapter contract, central ingestion, quarantine, snapshots, hardened HTTP client`
+- **Spec sections updated:** §5.2 (adapter contract and source registry as built), §5.4 (the
+  pipeline as built: one write transaction, deduplication rule, quarantine, snapshots,
+  `ingested_at`), §10.2 (`source_cursors` compare-and-set; new `quarantined_items` row), §15
+  (SSRF / fetching as built), §16 (layout: runbooks, domain-pack format, evidence modules).
+- **Acceptance:** all criteria met; `make check` passes with 1139 Python tests and the web gates.
+  - A01 (duplicate ingest) passes on PostgreSQL: a second sync, the same version twice in one
+    sync, a retry after a failed commit, and a series value fetched twice each store one version
+    and return the stored identity (`tests/acceptance/test_a01_duplicate_ingest.py`).
+  - Retention half of A16 passes: `metadata_only` and `excerpts` sources keep no snapshot and
+    each refusal is audited (`snapshot.retention_refused`); `full_content` keeps a verified
+    snapshot; an adapter can't claim another licence (`test_a16_restricted_source.py`).
+  - SSRF tests: a private IP, a redirect to a private IP, and DNS rebinding (second lookup
+    private; mixed public and private answers) are all refused, and every hop connects only to
+    the address checked for it (`tests/unit/evidence/adapters/test_http_client.py`). Also: cloud
+    metadata, CGNAT, IPv4-mapped, 6to4, NAT64, IP-literal, userinfo, downgrade and non-443
+    redirects.
+  - The cursor is unchanged when a commit fails: proven against a commit PostgreSQL refuses
+    (`test_sql_ingestion.py`) and on the in-memory store.
+- **Code review, round 1 (`/code-review high`):** 7 findings; 6 fixed, 1 raised with the PO.
+  1. A control character in `canonical_url` passed the envelope and then crashed the sync,
+     stalling the stream on every retry. URLs now follow the record's rule, and any record
+     refusal is quarantined (`_record` backstop).
+  2. An observation value outside PostgreSQL `numeric`'s range did the same. Values are now
+     bounded (exponent and digits ≤ 1000).
+  3. Deduplicating against *any* stored version acknowledged a revert (A, B, A) as the old A,
+     leaving B in force. Now the latest version with the same as-of times is compared.
+  4. The truncation check misread 204/304 responses and chunked bodies.
+  5. *Raised as Q-20, not fixed:* a policy change is audited without before/after state.
+     Versioning source policy is a schema and scope decision.
+  6. A source disabled, or re-registered, during a sync was still written under the old policy.
+     The source is now re-read in the write transaction.
+  7. A control-flag parameter in `_transport_error`.
+- **Security review:** `/security-review` could not run (it needs an `origin/HEAD` ref this
+  clone doesn't have, and setting one changes the PO's git config). The same brief was given to
+  an independent review agent with the code only. It found no SSRF bypass, TLS gap, path
+  traversal, SQL injection or secret leak. 6 findings; 5 fixed, 1 partly:
+  1. Lone surrogates or NUL in an item reference or a cursor made PostgreSQL refuse the write
+     and stalled the stream (confirmed on PostgreSQL). References and cursors now refuse them,
+     and `reference_from` escapes untrusted ids.
+  2. An over-long zone name raised `OSError` past validation.
+  3. A malformed redirect `Location` or a non-ASCII-digit `Content-Length` raised `ValueError`
+     instead of a fetch error.
+  4. Deprecated or reserved IPv6 forms (IPv4-compatible, SIIT, site-local, reserved) were
+     treated as public. Not reachable on this host, now refused.
+  5. Snapshot parent directories were not owner-only.
+  6. *Partly:* bidi and separator characters in identifiers are now refused (titles and URLs in
+     round 2), and the quarantine docstring was corrected. *Dismissed:* per-sync memory is
+     bounded only by the window; recorded under ADR-0007 "Revisit when".
+- **Code review, round 2 (fixes only):** 10 findings; 9 fixed, 1 partly.
+  1. `Content-Length` was parsed differently from `http.client` (`+100`, `Transfer-Encoding:
+     identity`), so a truncated body could pass. Completeness now uses `http.client`'s own
+     framing state.
+  2. A 5000-digit `Content-Length` raised `ValueError`. Fixed by the same change.
+  3. The source re-check didn't lock the row; a registry update could commit in between. It
+     is now `SELECT … FOR SHARE`.
+  4. `published_at` separated versions, although the as-of order ignores it, so a revert could
+     still be lost. Versions are matched on `available_at` and `vintage_at` only.
+  5. Bidi overrides and line separators were accepted in URLs and titles.
+  6. Host-dependent zone names (`localtime`, `Factory`, `posixrules`) were accepted. One
+     shared `iana_zone` check now refuses them.
+  7. *Partly:* the record backstop could hide a bug in a value ingestion computes itself. Kept,
+     because one bad item must not stall a stream; it now logs at error level with the source
+     and reference.
+  8. Cursors refused characters PostgreSQL can store. Now only NUL and lone surrogates.
+  9. `reference_from` was not one-to-one. It now escapes the backslash and uses 8-digit escapes.
+  10. The snapshot-store docstring overstated directory privacy for ancestors of the root.
+- **Code review, round 3 (fixes only):** 7 findings; 6 fixed, 1 accepted.
+  1. An id that became blank only after the length cut still failed discovery.
+  2. The blank fallback collided with the escape of NUL; it is now `\blank`.
+  3. An invalid `Content-Length` made the body read to EOF; it is now a failure.
+  4. *Pre-existing:* TLS treated a close without `close_notify` as a clean end
+     (`suppress_ragged_eofs=False`).
+  5. The zone list depended on the host's zoneinfo; it now comes from the pinned `tzdata`
+     package.
+  6. The error log lacked structured context.
+  7. *Accepted, documented:* the zone-name set is cached for the process. It is static package
+     data, cached like `zoneinfo`'s own cache, not injected state.
+
+  No fourth round: the round-3 fixes are small and local, and each has a regression test.
+- **Engineering-principles checklist:**
+  - *Single responsibility:* envelopes (`envelopes.py`), timestamp parsing (`source_time.py`),
+    adapter contract (`adapter.py`), fetch port and errors (`fetching.py`), content hash,
+    quarantine, cursors, snapshots, registry; ingestion split into `service` (pipeline),
+    `writer` (one envelope), `versioning` (dedup), `provenance` (times) and `outcomes`. The
+    HTTP client is split into policy, ports, resolver, transport, rate limit and client.
+  - *Placement and coupling:* ports in the domain (`evidence`), implementations in
+    `persistence` and `evidence.adapters`; the import contracts hold. Unit-of-work ports are
+    segregated (`RegistryTransactions`, `IngestionTransactions`), and one SQL class satisfies
+    both. Only `resolver.py` and `transport.py` may use sockets (TID251, pinned by a tooling
+    test).
+  - *Testability:* clock, monotonic clock, sleeper, IDs, resolver, transport, snapshot store
+    and transactions are injected; an in-memory unit of work and a scripted adapter drive the
+    service; PostgreSQL proves the SQL paths; a loopback server proves the transport.
+  - *Smells:* envelope dispatch is one `match` on a closed union (four kinds). Zone validation
+    was duplicated in three places and is now `core.timestamps.iana_zone`. A control-flag
+    parameter was removed (round 1).
+  - *What could break:* migration 0002 adds `quarantined_items`. The `Sleeper` port is new in
+    `core`. `make check` now runs a loopback HTTP server (no external network).
+- **Docs updated:**
+  - spec §5.2, §5.4, §10.2, §15, §16
+  - new ADR-0007 (central ingestion) and ADR-0008 (hardened fetching), the ADR index, and
+    ADR-0002 (`httpx` not used for fetching)
+  - new runbook `docs/runbooks/adding-a-source.md`
+  - DATA-MODEL (`quarantined_items`, deduplication, cursors, sources, evidence fields, ER
+    diagram, limitations)
+  - GLOSSARY (quarantine, snapshot, content hash, source adapter, envelope, central ingestion,
+    idempotent acknowledgement, stream/cursor, source definition, fetch policy, pinned
+    connection, source timestamp, `Sleeper`, unit of work)
+  - TESTING-STRATEGY (A01 passing, A16 partial, ingestion fixtures, loopback transport test)
+  - README (status, layout, documentation, safety)
+  - CLAUDE.md (TID251 exemptions; integration-test note)
+  - OPEN-QUESTIONS (Q-20, asked and answered: S06)
+  - this plan (S06 follow-ups)
+  - code docstrings that described S05 as future work
+- **New dependencies:** none. Fetching uses the standard library's `http.client`, `ssl` and
+  `socket` (ADR-0008); domain packs use `tomllib`; zone names come from the existing `tzdata`.
+- **Decisions made inside agreed scope, flagged for the PO:**
+  - Quarantine is its own append-only table, one row per distinct refusal (ADR-0007).
+  - Deduplication matches the latest stored version with the same as-of times (ADR-0007).
+  - One write transaction per sync; the cursor moves last, by compare-and-set.
+  - `excerpts` retention keeps metadata only, because no excerpt store exists yet. Keeping
+    less than permitted is always compliant; excerpts arrive with claim extraction.
+  - Only documents are snapshotted; series values are fully kept as versions.
+  - Domain-pack sources are TOML (`sources.toml`). The adapter name and host allowlist stay in
+    configuration, not in `sources`.
+  - Fetching is HTTPS on port 443 only, from public addresses only, with a generic
+    User-Agent. Defaults: 20 MiB, 10 s connect, 30 s per read, 60 s total, 5 redirects.
+  - The HTTP client is built on the standard library rather than `httpx` (ADR-0008).
+  - Date-only times in any field (published, vintage, event) become the conservative end of
+    their local day.
+- **Limitations and follow-ups:**
+  - S06 wires settings, `make ingest` and series registration (added to S06 above).
+  - Q-20: history of source policy changes, answered: built in S06.
+  - Nothing deletes snapshots yet; a failed commit can leave an unreferenced one (S11/S22).
+  - A sync holds its fetched items in memory until it commits; no per-sync item cap yet.
+  - DNS lookups have no timeout of their own; HTTP/1.1, one connection per request.
+  - Bidi controls are refused in identifiers, titles and URLs; other display escaping is a UI
+    concern (S10).
 
 ### S04 — Point-in-time observation retrieval — 2026-12-01
 

@@ -1,8 +1,10 @@
 """``foresight-migrate`` (``make migrate``) migrates the configured database and checks drift."""
 
+from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, text
 
 from foresight_engine.entrypoints.cli.migrate import migrate
+from foresight_engine.persistence.migration_config import migration_config
 from tests.integration._postgres import PostgresServer
 
 
@@ -13,7 +15,8 @@ def test_upgrade_head_migrates_the_configured_database(
 
     with empty_engine.connect() as connection:
         version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar()
-    assert version == "0001"
+        head = ScriptDirectory.from_config(migration_config(connection)).get_current_head()
+    assert version == head
 
 
 def test_upgrade_is_idempotent_and_check_finds_no_drift(

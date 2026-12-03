@@ -34,6 +34,8 @@ and links to the ADR.
 | [0004](0004-integration-tests-on-real-postgres.md) | Integration tests run on real PostgreSQL | Accepted (S03) |
 | [0005](0005-versioned-append-only-records.md) | Versioned, append-only observations, evidence and audit events | Accepted (S03) |
 | [0006](0006-point-in-time-observation-retrieval.md) | Point-in-time observation retrieval | Accepted (S04, Q-18, Q-19) |
+| [0007](0007-central-ingestion.md) | Central ingestion: envelopes, deduplication, quarantine, cursors and snapshots | Accepted (S05) |
+| [0008](0008-hardened-http-fetching.md) | Hardened HTTP fetching on the standard library, pinned to checked addresses | Accepted (S05) |
 
 ## Template
 
