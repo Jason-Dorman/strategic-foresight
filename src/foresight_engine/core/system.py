@@ -1,4 +1,4 @@
-"""System implementations of the core clock, ID and randomness ports.
+"""System implementations of the core clock, sleep, ID and randomness ports.
 
 This is the only module permitted to call the clock, randomness and UUID APIs that ruff bans
 everywhere else (``per-file-ignores`` in pyproject.toml). Entrypoints construct these and inject
@@ -25,6 +25,15 @@ class SystemMonotonicClock:
 
     def seconds(self) -> float:
         return time.monotonic()
+
+
+class SystemSleeper:
+    """:class:`~foresight_engine.core.clock.Sleeper` backed by ``time.sleep``."""
+
+    def sleep(self, seconds: float) -> None:
+        if seconds < 0:
+            raise ValueError("cannot sleep for a negative duration")
+        time.sleep(seconds)
 
 
 class RandomUuidGenerator:

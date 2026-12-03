@@ -208,6 +208,8 @@ Required evidence metadata:
 
 Store timestamps in UTC, retain precision metadata, and never silently assign a publication timestamp to unknown availability. A monthly series observation period is not its release date. Source corrections create new versions; deletions produce tombstones and do not rewrite prior forecasts.
 
+As built from S05 ([ADR-0007](adr/0007-central-ingestion.md); how to add a source: [docs/runbooks/adding-a-source.md](runbooks/adding-a-source.md)): adapters return four kinds of strict, frozen envelope (evidence document, evidence withdrawal, observation report with `None` for a missing value, observation withdrawal) carrying timestamps as the source's text, and never anything ingestion decides (id, version, `ingested_at`, licence, snapshot location). Ingestion parses the timestamps centrally: ISO 8601 and RFC 5322 forms are accepted, original text and precision are kept, a date becomes the conservative end of that local day, and a local time skipped by daylight saving or repeated when clocks fall back is quarantined unless the text states its offset. Source metadata is loaded from each domain pack's `sources.toml`; the policy fields are required, and the adapter name and HTTP host allowlist stay in that configuration. The source-lineage cluster arrives with S08 ([Q-17](OPEN-QUESTIONS.md#q-17--defer-evidencelineage_id-from-s03-to-s08)).
+
 ### 5.3 Point-in-time semantics and leakage prevention
 
 A live forecast at `as_of=T` can only retrieve evidence with `available_at <= T` and `ingested_at <= T`; unknown availability is excluded from scored forecasting unless independently verified. For historical replay, later ingestion is permitted only if the exact version is verifiably available by T, tagged `historical_replay`, and isolated from live metrics. A version ingested by T follows the live rule in replay too, so replay at T sees everything live saw at T ([Q-18](OPEN-QUESTIONS.md#q-18--replay-eligibility-of-versions-ingested-before-the-cutoff)). `availability_confidence` records where the time came from, not its precision: a date from the publishing authority or an archive, such as an ALFRED vintage date, is `verified`, with day precision and conservative end-of-day availability ([Q-19](OPEN-QUESTIONS.md#q-19--confidence-label-for-archival-date-only-vintages-alfred)). Use ALFRED or equivalent version histories for revised data. For date-only release metadata, use conservative end-of-day availability in the relevant timezone, unless a defensible timestamp is known.
@@ -229,6 +231,8 @@ flowchart LR
     Cluster --> Index[Index and publish evidence IDs]
     Index --> Detect[Signal jobs]
 ```
+
+As built from S05 ([ADR-0007](adr/0007-central-ingestion.md)): fetching happens before a single write transaction per sync, which stores records, quarantine entries, audit events and, last, the source cursor by compare-and-set, so a failed commit changes nothing. "Previously stored version" means the most recently stored version of the item with the same as-of times (`available_at`, `vintage_at`), when its source-stated content (status, canonical content hash or value, descriptive fields, time provenance) is the same, so re-served history is acknowledged rather than appended again, while a change reverted in place is stored. The source is re-read, share-locked, in the write transaction, and nothing is written if it was disabled or re-registered during the sync. Quarantine is the append-only `quarantined_items` table; its detail is written by ingestion and never quotes the item. A snapshot is stored, content-addressed as `snapshot://sha256/<digest>`, only when the source's retention is `full_content`; otherwise the refusal is audited. `ingested_at` is taken when the write transaction opens, after every fetch has finished.
 
 Treat remote content as untrusted data, including text that instructs an AI to ignore policies or run a tool. Extraction uses constrained schemas. Preserve claim polarity, units, geography, source quotations only where permitted and evidence links. Separate direct observations from reported claims, interpretations and opinions. Deduplication uses exact IDs and hashes first, with near-duplicate/lineage clustering as a second pass. Multiple outlets quoting one release count as one underlying source lineage for corroboration purposes.
 
@@ -543,8 +547,9 @@ Use UUID primary keys, `timestamptz`, PostgreSQL foreign keys and explicit migra
 | Table | Essential fields beyond ID | Invariants / indexes |
 |---|---|---|
 | `sources` | key, publisher, policy, cadence, trust tier, enabled | Unique key; source policy required |
-| `source_cursors` | source_id, cursor, last_success_at | One per stream; advance only after commit |
+| `source_cursors` | source_id, cursor, last_success_at | One per stream; advance only after commit (compare-and-set, last write of the sync's transaction, S05) |
 | `evidence` | source_id, upstream_id, content_hash, lineage_id, timestamps, URI, license, type, status | Unique source/version; indexes availability, ingestion and lineage |
+| `quarantined_items` | source_id, reference, reason, detail, raw content hash, quarantined_at | Append-only; one row per distinct refusal (S05, [ADR-0007](adr/0007-central-ingestion.md)) |
 | `claims` | evidence_id, claim_text, kind, polarity, subject, extraction_version | Evidence FK; observation/report/inference type required |
 | `series` | source_id, upstream_key, frequency, unit, geography, transform policy | Unique source/key |
 | `observations` | series_id, period_start/end, value, unit, available_at, vintage_at, ingested_at, status | Version-aware unique key; no overwrite; missing values distinct from zero |
@@ -806,7 +811,7 @@ P1 themes may be simple tags and research notes; full graph-driven synthesis is 
 | Transport/storage | TLS for hosted services; encrypted storage and backups; private database network |
 | Secrets | Environment injection from secrets manager or local ignored `.env`; no keys in source, logs, prompts or frontend |
 | Prompt injection | Untrusted source content isolated from system instructions; schema validation, tool allowlists, no arbitrary shell/network actions from model output |
-| SSRF / fetching | Source allowlist, block private/link-local destinations, verify redirects and DNS resolution, request size/time limits |
+| SSRF / fetching | Source allowlist, block private/link-local destinations, verify redirects and DNS resolution, request size/time limits. As built from S05 ([ADR-0008](adr/0008-hardened-http-fetching.md)): HTTPS on port 443 only, exact per-source host allowlist, every resolved address must be public, the connection is pinned to the checked address (DNS rebinding) with TLS verified for the host name, each redirect re-checked, caller headers dropped off the first host, no decompression, a hard total time limit and a body limit, and per-source request spacing |
 | Licensing | Source-specific retention/export permissions enforced; no raw restricted LSEG data sent to a model provider unless expressly permitted |
 | Privacy | No personal financial credentials, customer data or individual behavioral profiles; minimize provider-bound content |
 | Audit | Log changes, approvals, resolutions, model versions, job IDs and cutoff; redact tokens and secrets |
@@ -830,11 +835,11 @@ strategic-foresight/
     BUILD-PLAN.md  OPEN-QUESTIONS.md  DATA-MODEL.md  TESTING-STRATEGY.md  GLOSSARY.md
     adr/
     model-cards/                 # (S14+)
-    runbooks/                    # (S05+)
+    runbooks/                    # (S05+) adding-a-source.md
     api/                         # Generated OpenAPI schema (S07)
   src/foresight_engine/          # Single Python package; subpackages are module boundaries
     core/                        # Domain types, config, ports, clocks
-    evidence/                    # Validation, provenance, retrieval; adapters/ = source adapters
+    evidence/                    # Validation, provenance, ingestion, retrieval; adapters/ = HTTP client, snapshot store, source adapters
     signals/                     # Deterministic detector implementations
     forecasting/                 # Questions, baselines, model gateway port, revisions; adapters/ = LLM providers
     evaluation/                  # Resolution and scoring
@@ -847,7 +852,7 @@ strategic-foresight/
       worker/                    # Scheduler and job runner
       cli/                       # Commands behind make targets
   apps/web/                      # Next.js research dashboard
-  domain_packs/                  # (S06+)
+  domain_packs/                  # (S06+) each pack's sources.toml (format: runbooks/adding-a-source.md)
     macro_us/
     financial_infrastructure/
     emerging_technology/

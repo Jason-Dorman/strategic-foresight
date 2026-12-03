@@ -2,7 +2,8 @@
 
 A digest is stored as 64 lowercase hexadecimal characters, and the database checks the same
 format. What exactly is hashed (the canonical content of an evidence item, a job payload) is
-decided by the code that computes the digest (canonical evidence hashing arrives with S05).
+decided by the code that computes the digest (canonical evidence content:
+``evidence.content_hash``).
 """
 
 import re

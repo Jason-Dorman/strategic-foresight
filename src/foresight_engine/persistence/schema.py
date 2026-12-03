@@ -9,7 +9,8 @@ Rows of these classes never leave the persistence package. Repositories map them
 the domain records in ``evidence.records`` and ``core.audit``.
 
 Not described here, because the drift check cannot compare them: the append-only triggers on
-``observations``, ``evidence`` and ``audit_events``. They live in migration ``0001``.
+``observations``, ``evidence`` and ``audit_events`` (migration ``0001``) and on
+``quarantined_items`` (migration ``0002``).
 
 Conventions: UUID primary keys supplied by the application's ``IdGenerator`` (no database
 defaults, so tests are deterministic); every instant is ``timestamptz`` through
@@ -40,6 +41,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from foresight_engine.core.digests import SHA256_HEX_PATTERN
 from foresight_engine.core.timestamps import AvailabilityConfidence, TimePrecision
+from foresight_engine.evidence.quarantine import MAX_DETAIL_LENGTH, QuarantineReason
 from foresight_engine.evidence.records import (
     DOMAIN_PATTERN,
     SOURCE_KEY_PATTERN,
@@ -160,7 +162,8 @@ class SourceRow(Base):
 class SourceCursorRow(Base):
     """``source_cursors``: one sync position per source stream (spec 10.2). Mutable.
 
-    Ingestion (S05) advances a cursor only after the items it covers are committed.
+    Ingestion moves a cursor by compare-and-set, as the last write of the transaction that
+    stores the items it covers, so it moves exactly when they are committed (S05).
     """
 
     __tablename__ = "source_cursors"
@@ -311,6 +314,40 @@ class EvidenceRow(_TimeProvenanceColumns, Base):
     canonical_url: Mapped[str | None]
     snapshot_uri: Mapped[str | None]
     event_time: Mapped[datetime | None]
+
+
+class QuarantinedItemRow(Base):
+    """``quarantined_items``: items ingestion refused (append-only, trigger in migration 0002).
+
+    The same refusal is stored once: (source, reference, reason, raw content hash) is unique,
+    and a missing hash counts as equal to another missing hash (``NULLS NOT DISTINCT``).
+    """
+
+    __tablename__ = "quarantined_items"
+    __table_args__ = (
+        UniqueConstraint(
+            "source_id",
+            "reference",
+            "reason",
+            "raw_content_hash",
+            name="uq_quarantined_items_refusal",
+            postgresql_nulls_not_distinct=True,
+        ),
+        Index(None, "source_id", "quarantined_at"),
+        _check(_one_of("reason", QuarantineReason), "reason_values"),
+        _check(_matches("raw_content_hash", SHA256_HEX_PATTERN), "raw_content_hash_format"),
+        _check(f"char_length(detail) <= {MAX_DETAIL_LENGTH}", "detail_length"),
+        *_not_blank_checks("reference", "detail"),
+        *_finite_checks("quarantined_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(ForeignKey("sources.id"))
+    reference: Mapped[str]
+    reason: Mapped[str]
+    detail: Mapped[str]
+    raw_content_hash: Mapped[str | None]
+    quarantined_at: Mapped[datetime]
 
 
 class JobRunRow(Base):

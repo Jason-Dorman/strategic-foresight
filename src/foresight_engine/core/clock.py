@@ -2,8 +2,9 @@
 
 Domain code never reads the system clock (ruff bans it). It receives a :class:`Clock` for
 wall-clock UTC instants (audit timestamps, cutoffs) and a :class:`MonotonicClock` for measuring
-elapsed time (timeouts, backoff, durations), which must not jump when the wall clock is adjusted.
-System implementations live in :mod:`foresight_engine.core.system`.
+elapsed time (timeouts, backoff, durations), which must not jump when the wall clock is adjusted,
+and a :class:`Sleeper` for waiting (rate limits, retry backoff). System implementations live in
+:mod:`foresight_engine.core.system`.
 """
 
 from datetime import timedelta
@@ -25,6 +26,14 @@ class MonotonicClock(Protocol):
 
     def seconds(self) -> float:
         """Seconds since an arbitrary fixed origin. Only differences are meaningful."""
+        ...
+
+
+class Sleeper(Protocol):
+    """Blocks the caller for a duration measured on a :class:`MonotonicClock`."""
+
+    def sleep(self, seconds: float) -> None:
+        """Wait ``seconds`` (non-negative) before returning."""
         ...
 
 
@@ -62,3 +71,20 @@ class ManualMonotonicClock:
         if seconds < 0:
             raise ValueError("a monotonic clock cannot move backwards")
         self._seconds += seconds
+
+
+class ManualSleeper:
+    """A :class:`Sleeper` that advances a :class:`ManualMonotonicClock` instead of waiting.
+
+    Records every requested pause, so tests can assert on rate limiting and backoff.
+    """
+
+    def __init__(self, clock: ManualMonotonicClock) -> None:
+        self._clock = clock
+        self.pauses: list[float] = []
+
+    def sleep(self, seconds: float) -> None:
+        if seconds < 0:
+            raise ValueError("cannot sleep for a negative duration")
+        self.pauses.append(seconds)
+        self._clock.advance(seconds)

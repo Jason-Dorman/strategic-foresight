@@ -41,6 +41,7 @@ These tables are never updated in place. Corrections create new rows.
 | `observations` | S03 | Trigger `observations_append_only` |
 | `evidence` | S03 | Trigger `evidence_append_only` |
 | `audit_events` | S03 | Trigger `audit_events_append_only` |
+| `quarantined_items` | S05 | Trigger `quarantined_items_append_only` (migration 0002) |
 | question versions after approval | S13 | — |
 | forecast revisions | S17 | — |
 | resolution events | S18 | — |
@@ -67,9 +68,18 @@ flowchart LR
   availability and vintage, not by `version`.
 - **Content is not part of the identity.** The same content may legitimately come back: published,
   withdrawn, then republished unchanged. A unique key on (item, content hash) would refuse that.
-  Deduplicating a re-fetched version is central ingestion's job (S05).
+- **Deduplication is central ingestion's job (since S05).** Before storing, ingestion finds the
+  most recently stored version of the item with the same as-of times (`available_at` and
+  `vintage_at`, the stated times the as-of order ranks by). If it has the same version content (what the source stated:
+  status, content hash or value, descriptive fields and time provenance, but not the id,
+  version, `ingested_at`, licence, extraction method or snapshot location), the fetch is
+  acknowledged with that version's identity and nothing is written (A01). A source that
+  re-serves its history therefore doesn't append old vintages again, while a change reverted
+  in place without new times is stored and becomes the latest version. A restoration after a
+  withdrawal needs its own, later time to outrank the tombstone.
 
-See [ADR-0005](adr/0005-versioned-append-only-records.md).
+See [ADR-0005](adr/0005-versioned-append-only-records.md) and
+[ADR-0007](adr/0007-central-ingestion.md).
 
 ### Time provenance
 
@@ -100,8 +110,11 @@ See [ADR-0005](adr/0005-versioned-append-only-records.md).
   `full_content`), `export_allowed` and `provider_transmission_allowed`.
 - **Constraints:** `uq_sources_key`. The key is a lowercase slug and the domain matches a domain-pack
   name. Every policy column is `NOT NULL`, so the source policy is required. Rate limit ≥ 1.
-- **Mutability:** mutable, e.g. disabling a source. Changes are to be audited (`audit_events`).
-- **Deviations from spec §10.2:** none. The policy is typed columns, not a document.
+- **Mutability:** mutable, e.g. disabling a source. Since S05 the registry is loaded from
+  `domain_packs/<pack>/sources.toml` and registration audits every change: `source.registered`
+  and `source.updated` audit events. A key never changes.
+- **Deviations from spec §10.2:** none. The policy is typed columns, not a document. The
+  adapter name and the HTTP host allowlist stay in the pack configuration, not in this table.
 
 ### source_cursors (since S03, migration 0001)
 
@@ -109,8 +122,11 @@ See [ADR-0005](adr/0005-versioned-append-only-records.md).
 - **Key columns:** `source_id` → `sources`, `stream`, `cursor` (opaque text), `last_success_at`,
   `updated_at`.
 - **Constraints:** `uq_source_cursors_source_id_stream`.
-- **Mutability:** mutable. Ingestion (S05) advances a cursor only after the items it covers are
-  committed.
+- **Mutability:** mutable. Since S05, ingestion moves a cursor as the last write of the
+  transaction that stores the items it covers, by compare-and-set on its previous value
+  (`UPDATE … WHERE cursor = <the position the sync started from>`; a new stream inserts). A failed
+  commit leaves it unchanged, and a concurrent sync that committed first makes the later one roll
+  back. `last_success_at` and `updated_at` are the sync's `ingested_at`.
 - **Deviations from spec §10.2:** none.
 
 ### series (since S03, migration 0001)
@@ -151,11 +167,38 @@ See [ADR-0005](adr/0005-versioned-append-only-records.md).
 - **Constraints and indexes:** `uq_evidence_source_id_upstream_id_version`, the hash format check,
   `ix_evidence_available_at` and `ix_evidence_ingested_at`.
 - **Mutability:** append-only (trigger).
+- **Written by ingestion (since S05):** `content_hash` is the canonical content hash
+  (`canonical-text-v1`: NFC, normalised line endings, trailing whitespace removed, SHA-256).
+  `license` is copied from the source policy at ingestion. `snapshot_uri` is
+  `snapshot://sha256/<digest>`, set only when the source's retention is `full_content`. A
+  tombstone repeats the withdrawn version's descriptive fields and content hash.
 - **Deviations from spec §10.2:** `lineage_id` and its index are **not stored yet**. Evidence rows
   are immutable, so a lineage found by a later clustering pass can't be written into them. S08
   decides between assigning the lineage at insert time and keeping a separate assignment table.
-  Quarantine (S05) is likewise not an evidence status, because a quarantined item may not satisfy
-  the evidence constraints at all.
+  Quarantine is not an evidence status, because a quarantined item may not satisfy the evidence
+  constraints at all; it has its own table, [quarantined_items](#quarantined_items-since-s05-migration-0002).
+
+### quarantined_items (since S05, migration 0002)
+
+- **Purpose:** items central ingestion refused, with a reason (spec §5.4,
+  [ADR-0007](adr/0007-central-ingestion.md)). A quarantined item is never used as evidence.
+- **Key columns:** `source_id` → `sources`, `reference` (the upstream id, the series and period,
+  or the discovered reference), `reason`, `detail`, `raw_content_hash` (SHA-256 of the fetched
+  bytes, when there were any), `quarantined_at`.
+- **Reasons:** `fetch_refused`, `normalization_failed`, `invalid_envelope`, `invalid_timestamp`,
+  `ambiguous_timestamp`, `unknown_series`, `unit_mismatch`.
+- **Constraints and indexes:**
+  - `uq_quarantined_items_refusal`: (`source_id`, `reference`, `reason`, `raw_content_hash`)
+    `UNIQUE NULLS NOT DISTINCT`, so the same refusal is stored once, with or without a hash
+  - the reason list, the hash format, `detail` non-blank and at most 2000 characters
+  - `ix_quarantined_items_source_id_quarantined_at`
+- **Mutability:** append-only (trigger). Nothing is released from quarantine; a fixed adapter
+  re-fetches the item.
+- **Content:** `detail` is written by ingestion, never copied from the item: validation errors
+  appear as field paths and error codes, and unknown field names as `?`. The raw bytes are not
+  kept.
+- **Deviations from spec §10.2:** the spec names quarantine in §5.4 but lists no table for it;
+  this is that table.
 
 ### job_runs (since S03, migration 0001)
 
@@ -196,6 +239,7 @@ erDiagram
     SOURCES ||--o{ SOURCE_CURSORS : "tracks streams of"
     SOURCES ||--o{ SERIES : supplies
     SOURCES ||--o{ EVIDENCE : publishes
+    SOURCES ||--o{ QUARANTINED_ITEMS : "refused items of"
     SERIES ||--o{ OBSERVATIONS : versions
     SOURCES {
         uuid id PK
@@ -235,6 +279,14 @@ erDiagram
         timestamptz available_at
         timestamptz ingested_at
     }
+    QUARANTINED_ITEMS {
+        uuid id PK
+        uuid source_id FK
+        text reference
+        text reason
+        text raw_content_hash
+        timestamptz quarantined_at
+    }
     JOB_RUNS {
         uuid id PK
         text idempotency_key UK
@@ -265,8 +317,8 @@ payloads and idempotency keys, and audit events reference any versioned record b
   - every constraint and index definition, as PostgreSQL reports it, is identical to a database
     built from the models;
   - the append-only triggers guard exactly the append-only tables;
-  - migration 0001 creates the same constraint names even when the models' naming convention has
-    been changed.
+  - migrations 0001 and 0002 create the same constraint names even when the models' naming
+    convention has been changed.
 
 ## Point-in-time rules (since S04)
 
@@ -334,4 +386,9 @@ after its cutoff, and a replayed version can't be relabelled as live.
 - **Negative zero:** PostgreSQL `numeric` has no signed zero, so `-0` reads back as `0`. The
   values are equal.
 - **Dedup guarantees:** the database guarantees unique version identities, not unique content.
-  Re-fetch deduplication is S05's responsibility.
+  Re-fetch deduplication is done by central ingestion (since S05), which every writer of
+  observations and evidence goes through. A writer that bypassed it could store a duplicate
+  version.
+- **Snapshots:** a snapshot is written before the transaction that refers to it commits, so a
+  failed commit can leave an unreferenced (content-addressed, harmless) snapshot. Nothing deletes
+  snapshots yet.

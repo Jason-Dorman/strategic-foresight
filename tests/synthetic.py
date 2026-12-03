@@ -269,3 +269,30 @@ class SyntheticHistory:
         )
         self.versions.append(observation)
         return observation
+
+
+# --- Domain-pack configuration (S05) ---
+
+SOURCES_TOML = """
+[[sources]]
+key = "syn-stats"
+name = "Synthetic statistics office"
+publisher = "Synthetic publisher"
+content_kind = "time_series"
+retrieval_method = "api"
+canonical_url = "https://example.invalid/syn"
+trust_tier = "primary"
+cadence = "monthly"
+rate_limit_per_minute = 60
+timezone = "America/New_York"
+enabled = true
+adapter = "syn_adapter"
+allowed_hosts = ["api.example.invalid"]
+
+[sources.policy]
+license = "synthetic-test-license"
+retention = "metadata_only"
+export_allowed = false
+provider_transmission_allowed = false
+"""
+"""One synthetic source in a pack's ``sources.toml`` format (docs/runbooks/adding-a-source.md)."""

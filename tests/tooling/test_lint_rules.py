@@ -5,6 +5,7 @@ and CLAUDE.md invariant 1 (UTC only).
 """
 
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -129,3 +130,23 @@ def test_naive_datetime_is_rejected(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert "DTZ001" in result.stdout
+
+
+_TID251_EXEMPT = {
+    "src/foresight_engine/core/system.py",  # implements the clock, random and ID ports
+    "src/foresight_engine/evidence/adapters/http/resolver.py",  # DNS (ADR-0008)
+    "src/foresight_engine/evidence/adapters/http/transport.py",  # pinned TLS connection
+    "tools/local_env.py",  # generates the local database password
+    "tests/integration/_tokens.py",  # random tokens for the test harness
+    "tests/integration/evidence/test_pinned_transport.py",  # loopback HTTP server
+    "tests/tooling/**",  # runs the dev tools as processes
+}
+
+
+def test_only_the_reviewed_modules_are_exempt_from_the_bans() -> None:
+    # CLAUDE.md "Quality-gate notes": each exemption is one reviewed module, never a broad glob.
+    ignores = tomllib.loads(PYPROJECT.read_text())["tool"]["ruff"]["lint"]["per-file-ignores"]
+
+    exempt = {path for path, rules in ignores.items() if "TID251" in rules}
+
+    assert exempt == _TID251_EXEMPT

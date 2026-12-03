@@ -133,9 +133,16 @@ ban-relative-imports = "all"
 # Generates the local database password into the git-ignored .env (make dev): security code
 # that genuinely needs the secrets module.
 "tools/local_env.py" = ["TID251"]
+# The hardened HTTP client's network edge (ADR-0008): DNS resolution, and the pinned TLS
+# connection (socket, ssl, http.client). The client's rules live in modules without this ignore.
+"src/foresight_engine/evidence/adapters/http/resolver.py" = ["TID251"]
+"src/foresight_engine/evidence/adapters/http/transport.py" = ["TID251"]
 # Random tokens for the integration harness (throwaway container password, scratch-database
 # run id). One function; every other test module stays under the bans.
 "tests/integration/_tokens.py" = ["TID251"]
+# The pinned transport against a loopback HTTP server: needs socket and http.server, and real
+# elapsed time to prove the hard time limit. No other test opens a socket.
+"tests/integration/evidence/test_pinned_transport.py" = ["TID251"]
 "tests/tooling/**" = [
     "S603",     # tooling tests run the project's own dev tools with fixed arguments
     "TID251",   # ...which needs subprocess; these tests never read the clock or use randomness

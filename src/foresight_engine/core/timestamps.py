@@ -10,6 +10,8 @@ package supplies the database where the operating system does not.
 
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from enum import StrEnum
+from functools import cache
+from importlib.resources import files
 from typing import Annotated, NewType
 from zoneinfo import ZoneInfo
 
@@ -38,12 +40,16 @@ class InstantOutOfRangeError(InvalidInstantError):
     """The instant falls outside the range ``datetime`` can represent in UTC."""
 
 
+class AmbiguousLocalTimeError(InvalidInstantError):
+    """A local time that occurs twice because clocks fell back, so it denotes two instants."""
+
+
 def as_utc(value: datetime) -> UtcDateTime:
     """Return the same instant expressed in UTC.
 
     An ambiguous local time (repeated when clocks fall back) is resolved by its ``fold``
     attribute, which is an explicit choice. Code that builds local datetimes from source text
-    must set ``fold`` deliberately or reject the ambiguity (from S05).
+    uses :func:`local_instant` instead, which refuses the ambiguity.
 
     Raises:
         NaiveDatetimeError: ``value`` has no timezone, so the instant it denotes is unknown.
@@ -86,6 +92,31 @@ def _local_date_time(instant: datetime, zone: tzinfo | None) -> datetime:
         raise InstantOutOfRangeError(
             f"{instant.isoformat()} has no local time in {zone}"
         ) from error
+
+
+def local_instant(wall_time: datetime, zone: tzinfo) -> UtcDateTime:
+    """The one instant that the naive local ``wall_time`` denotes in ``zone``.
+
+    For local times read from source text, where nothing says which of two repeated instants
+    was meant. Python's default (``fold=0``, the earlier one) would be a guess, and a guess
+    that is an hour early can leak a release into a cutoff before it happened.
+
+    Raises:
+        ValueError: ``wall_time`` already carries a timezone; use :func:`as_utc` for it.
+        NonexistentLocalTimeError: a daylight-saving transition skipped ``wall_time``.
+        AmbiguousLocalTimeError: ``wall_time`` occurs twice in ``zone`` (clocks fell back).
+        InstantOutOfRangeError: the instant cannot be represented in UTC.
+    """
+    if wall_time.tzinfo is not None:
+        raise ValueError("local_instant() takes a naive wall time and the zone it was read in")
+    earlier = as_utc(wall_time.replace(tzinfo=zone, fold=0))
+    later = as_utc(wall_time.replace(tzinfo=zone, fold=1))
+    if earlier != later:
+        raise AmbiguousLocalTimeError(
+            f"local time {wall_time.isoformat()} occurs twice in {zone} (clocks fell back); "
+            "refusing to guess which instant was meant"
+        )
+    return earlier
 
 
 UtcDateTimeField = Annotated[UtcDateTime, AfterValidator(as_utc)]
@@ -180,3 +211,34 @@ def _last_instant_on_local_date(
         else:
             after_date = middle
     return UtcDateTime(on_date)
+
+
+HOST_DEPENDENT_ZONE_NAMES = frozenset({"localtime", "posixrules", "Factory"})  # see below
+"""Names ``zoneinfo`` can load that are not real zones: ``localtime`` is the host's own zone,
+so the same text would mean different instants on different machines, and ``Factory`` (which
+the ``tzdata`` list includes) means "no zone set"."""
+
+
+def iana_zone(name: str) -> ZoneInfo:
+    """The IANA time zone ``name``, refusing names that aren't portable zone names.
+
+    Raises:
+        ValueError: ``name`` is not one of the IANA zones in the installed time zone database,
+            or is host-dependent (:data:`HOST_DEPENDENT_ZONE_NAMES`). The message never repeats
+            the name, which may come from a source.
+    """
+    if name in HOST_DEPENDENT_ZONE_NAMES or name not in _iana_zone_names():
+        raise ValueError("must be an IANA time zone name such as America/New_York")
+    return ZoneInfo(name)
+
+
+@cache
+def _iana_zone_names() -> frozenset[str]:
+    """The zone names of the pinned ``tzdata`` package, read once from its own zone list.
+
+    Taken from the package, not from ``available_timezones()``, whose answer also depends on
+    the host's ``/usr/share/zoneinfo``: a name accepted on one host must load on every host.
+    Cached for the process like ``zoneinfo``'s own cache: it is static package data, not state,
+    so it is not injected (an accepted exception to CLAUDE.md rule 1).
+    """
+    return frozenset(files("tzdata").joinpath("zones").read_text(encoding="utf-8").split())

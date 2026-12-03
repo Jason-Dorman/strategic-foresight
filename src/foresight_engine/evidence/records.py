@@ -16,12 +16,14 @@ Versioning (spec 5.2: "Source corrections create new versions; deletions produce
 Assumptions and limitations:
 
 * Deciding the next version number and deduplicating a re-fetched item belong to central
-  ingestion (S05). The store only guarantees that a version identity is never stored twice.
+  ingestion (``evidence.ingestion``, ADR-0007). The store only guarantees that a version
+  identity is never stored twice.
 * Observation periods are calendar dates, inclusive at both ends, because a period such as
   "March 2024" has no time zone. It is not a release date: release and revision instants are
   ``vintage_at`` and ``available_at`` in :class:`TimeProvenance`.
-* Source lineage (``lineage_id``) and quarantine are not stored yet. They arrive with S08 (PO
-  decision Q-17) and S05, which decide how they relate to immutable evidence rows.
+* Source lineage (``lineage_id``) is not stored yet. It arrives with S08 (PO decision Q-17),
+  which decides how it relates to immutable evidence rows. Quarantine is not a status of these
+  records but a record of its own (``evidence.quarantine``).
 * Time zones are validated as IANA names when a record is built. The database only checks that
   a stored zone name is not blank, so a name written by raw SQL that ``zoneinfo`` doesn't know
   makes reads of that row fail loudly rather than guess a zone.
@@ -33,11 +35,16 @@ from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from foresight_engine.core.digests import Sha256Digest
 from foresight_engine.core.text import require_optional_text, require_text
-from foresight_engine.core.timestamps import AvailabilityConfidence, TimePrecision, UtcDateTime
+from foresight_engine.core.timestamps import (
+    AvailabilityConfidence,
+    TimePrecision,
+    UtcDateTime,
+    iana_zone,
+)
 
 SOURCE_KEY_PATTERN = "^[a-z0-9][a-z0-9_.-]*$"
 """Source keys: lowercase letters, digits, ``_``, ``.`` and ``-``. Shared with the database."""
@@ -103,7 +110,8 @@ class TrustTier(StrEnum):
 class RetentionPolicy(StrEnum):
     """What a source's license lets the system keep (spec 5.1, 15). Persisted.
 
-    Enforced by central ingestion from S05; recorded here so the policy is never missing.
+    Enforced by central ingestion: only ``FULL_CONTENT`` keeps a snapshot
+    (``evidence.snapshots.retention_permits_snapshot``).
     """
 
     METADATA_ONLY = "metadata_only"
@@ -349,8 +357,8 @@ def _require_named_zone(field: str, zone: ZoneInfo) -> None:
 
 def _is_loadable_zone_name(key: str) -> bool:
     try:
-        ZoneInfo(key)
-    except (ZoneInfoNotFoundError, ValueError):
+        iana_zone(key)
+    except ValueError:
         return False
     return True
 

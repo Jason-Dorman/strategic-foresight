@@ -1,11 +1,18 @@
-"""Clock and monotonic-clock ports: deterministic implementations and system implementations."""
+"""Clock, monotonic-clock and sleeper ports: deterministic and system implementations."""
 
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from foresight_engine.core.clock import Clock, FixedClock, ManualMonotonicClock, MonotonicClock
-from foresight_engine.core.system import SystemClock, SystemMonotonicClock
+from foresight_engine.core.clock import (
+    Clock,
+    FixedClock,
+    ManualMonotonicClock,
+    ManualSleeper,
+    MonotonicClock,
+    Sleeper,
+)
+from foresight_engine.core.system import SystemClock, SystemMonotonicClock, SystemSleeper
 from foresight_engine.core.timestamps import NaiveDatetimeError, as_utc
 
 START = as_utc(datetime(2026, 12, 1, 12, 0, tzinfo=UTC))
@@ -82,3 +89,24 @@ def test_implementations_satisfy_the_ports() -> None:
 
     assert all(c.now().tzinfo is UTC for c in clocks)
     assert all(t.seconds() >= 0 for t in timers)
+
+
+def test_manual_sleeper_advances_its_clock_and_records_each_pause() -> None:
+    clock = ManualMonotonicClock(start=5.0)
+    sleeper = ManualSleeper(clock)
+
+    sleeper.sleep(1.5)
+    sleeper.sleep(0.0)
+
+    assert clock.seconds() == 6.5
+    assert sleeper.pauses == [1.5, 0.0]
+
+
+@pytest.mark.parametrize("sleeper", [ManualSleeper(ManualMonotonicClock()), SystemSleeper()])
+def test_sleepers_refuse_a_negative_duration(sleeper: Sleeper) -> None:
+    with pytest.raises(ValueError, match="negative"):
+        sleeper.sleep(-0.001)
+
+
+def test_system_sleeper_returns_after_a_zero_pause() -> None:
+    SystemSleeper().sleep(0)

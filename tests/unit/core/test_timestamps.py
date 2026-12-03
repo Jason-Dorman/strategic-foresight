@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 from pydantic import BaseModel, ValidationError
 
 from foresight_engine.core.timestamps import (
+    AmbiguousLocalTimeError,
     AvailabilityConfidence,
     InstantOutOfRangeError,
     InvalidInstantError,
@@ -22,6 +23,8 @@ from foresight_engine.core.timestamps import (
     UtcDateTimeField,
     as_utc,
     available_at_for_release_date,
+    iana_zone,
+    local_instant,
 )
 
 NEW_YORK = ZoneInfo("America/New_York")
@@ -333,3 +336,71 @@ def test_availability_confidence_values_are_stable() -> None:
         "publisher_stated",
         "conservative_estimate",
     ]
+
+
+# --- local_instant: local wall times read from source text (S05) ---
+
+
+def _wall(year: int, month: int, day: int, hour: int, minute: int) -> datetime:
+    """A naive local wall time, as parsed from source text."""
+    return datetime.combine(date(year, month, day), time(hour, minute))
+
+
+def test_local_instant_converts_an_unambiguous_wall_time() -> None:
+    assert local_instant(_wall(2026, 3, 16, 8, 30), NEW_YORK) == datetime(
+        2026, 3, 16, 12, 30, tzinfo=UTC
+    )
+
+
+def test_local_instant_refuses_the_repeated_hour_when_clocks_fall_back() -> None:
+    # 01:30 on 2026-11-01 happens at 05:30 UTC (EDT) and again at 06:30 UTC (EST).
+    with pytest.raises(AmbiguousLocalTimeError, match="occurs twice"):
+        local_instant(_wall(2026, 11, 1, 1, 30), NEW_YORK)
+
+
+def test_local_instant_refuses_a_wall_time_skipped_when_clocks_spring_forward() -> None:
+    with pytest.raises(NonexistentLocalTimeError):
+        local_instant(_wall(2026, 3, 8, 2, 30), NEW_YORK)
+
+
+@pytest.mark.parametrize("fold", [0, 1])
+def test_local_instant_ignores_a_fold_set_on_the_input(fold: int) -> None:
+    # The fold of a value parsed from text is not information from the source.
+    with pytest.raises(AmbiguousLocalTimeError):
+        local_instant(_wall(2026, 11, 1, 1, 30).replace(fold=fold), NEW_YORK)
+
+
+def test_local_instant_refuses_an_aware_value() -> None:
+    with pytest.raises(ValueError, match="naive wall time"):
+        local_instant(datetime(2026, 3, 16, 8, 30, tzinfo=UTC), NEW_YORK)
+
+
+def test_ambiguity_is_an_invalid_instant() -> None:
+    assert issubclass(AmbiguousLocalTimeError, InvalidInstantError)
+
+
+@given(
+    wall_time=st.datetimes(min_value=_wall(1970, 1, 2, 0, 0), max_value=_wall(2100, 12, 30, 0, 0))
+)
+def test_local_instant_agrees_with_both_folds_whenever_it_answers(wall_time: datetime) -> None:
+    try:
+        instant = local_instant(wall_time, NEW_YORK)
+    except (AmbiguousLocalTimeError, NonexistentLocalTimeError):
+        return
+    for fold in (0, 1):
+        assert as_utc(wall_time.replace(tzinfo=NEW_YORK, fold=fold)) == instant
+
+
+# --- iana_zone: portable zone names only (S05) ---
+
+
+def test_an_iana_zone_name_gives_its_zone() -> None:
+    assert iana_zone("America/New_York") is NEW_YORK
+
+
+@pytest.mark.parametrize(
+    "name", ["localtime", "posixrules", "Factory", "Eastern", "", "A" * 300, "../etc/passwd"]
+)
+def test_host_dependent_or_unknown_zone_names_are_refused(name: str) -> None:
+    with pytest.raises(ValueError, match="IANA time zone name"):
+        iana_zone(name)

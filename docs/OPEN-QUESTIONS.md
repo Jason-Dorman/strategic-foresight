@@ -36,6 +36,7 @@ How it works:
 | Q-17 | Defer `evidence.lineage_id` from S03 to S08 | S03, S08 | Answered |
 | Q-18 | Replay eligibility of versions ingested before the cutoff | S04 | Answered |
 | Q-19 | Confidence label for archival date-only vintages (ALFRED) | S06 | Answered |
+| Q-20 | History of source policy changes | S06 | Answered |
 
 ---
 
@@ -299,3 +300,24 @@ choice decides whether ALFRED versions ingested after a cutoff are usable in his
   `conservative_estimate` is for dates that come from neither the authority nor an archive. The
   `AvailabilityConfidence` docstrings were updated in S04; S06 applies the rule in the ALFRED
   adapter and its docs.
+
+## Q-20 — History of source policy changes
+
+Raised by the S05 code review. The `sources` table is mutable (S03, ADR-0005): registering a
+changed `sources.toml` overwrites the source's policy in place and records a `source.updated`
+audit event. Audit events carry identifiers only, and sources have no versions, so the policy
+in force at an earlier time (retention, export, provider transmission) can't be reconstructed.
+Today that is partly covered: each evidence version records the licence it was ingested under,
+and a refused snapshot is audited per version. Export (S21) and provider transmission (S15) will
+decide from the current policy, and an audit of "was this allowed at the time?" needs history.
+
+- **Proposed default:** an append-only `source_policy_versions` table (policy fields plus
+  `effective_at`), written by source registration, with the `source.registered` and
+  `source.updated` audit events pointing at the before and after policy versions. Built in
+  S06, before the first real source is registered. No policy change can happen before then.
+- **Need from PO:** when to build it (S06 as proposed, now in S05, or later with S15), or
+  accept the current audit trail.
+- **Answer (2026-12-02):** **Build it in S06**, as proposed, before the first real source is
+  registered: an append-only `source_policy_versions` table written by source registration,
+  with the registration audit events pointing at the before and after policy versions. Added to
+  S06 scope in the build plan.

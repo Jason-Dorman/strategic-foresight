@@ -22,8 +22,9 @@ _TABLES = {
     "evidence",
     "job_runs",
     "audit_events",
+    "quarantined_items",
 }
-_APPEND_ONLY_TABLES = {"observations", "evidence", "audit_events"}
+_APPEND_ONLY_TABLES = {"observations", "evidence", "audit_events", "quarantined_items"}
 
 # The schema's constraints and indexes, as PostgreSQL itself describes them.
 _CONSTRAINTS = text(
